@@ -389,7 +389,53 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
 .sheet-box button{display:flex;gap:12px;align-items:center;width:100%;padding:16px 14px;border-radius:16px;font-weight:700;font-size:15px}
 .sheet-box button:active{background:rgba(255,255,255,.06)}
 .sheet-box small{margin-left:auto;color:var(--muted);font-weight:600}
-</style>
+/* Плашки изданий на карточках игр */
+.gchips{
+  position:absolute;
+  z-index:2;
+  top:10px;
+  left:10px;
+  right:58px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+  pointer-events:none;
+}
+
+.gchip{
+  display:inline-flex;
+  align-items:center;
+  max-width:100%;
+  padding:5px 8px;
+  border-radius:8px;
+  background:rgba(9,10,30,.86);
+  border:1px solid rgba(255,255,255,.24);
+  color:#fff;
+  font-size:10px;
+  line-height:1.15;
+  font-weight:800;
+  box-shadow:0 2px 8px rgba(0,0,0,.22);
+}
+
+.gchip.edition{
+  background:#ffd34f;
+  border-color:#ffe28a;
+  color:#241a36;
+}
+
+.gcard.hascov .gtitle{
+  display:block;
+}
+
+.gcard.hascov .gtxt{
+  padding:48px 12px 12px;
+  background:linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(7,8,26,.25) 18%,
+    rgba(7,8,26,.94) 100%
+  );
+}</style> 
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -673,10 +719,19 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
     return `<div class="tiles">${out.join('')}</div>`;
   }
 
-  function gameCard(g) {
+function gameCard(g) {
     const cov = g.cover ? `<img class="gcover" src="${esc(g.cover)}" alt="${esc(g.title)}" loading="lazy" onerror="this.closest('.gcard').classList.remove('hascov');this.remove()">` : '';
+    const labels = [g.edition, ...(g.chips || [])]
+      .filter(Boolean)
+      .filter((v, i, a) => a.indexOf(v) === i)
+      .slice(0, 3);
+
+    const chips = labels.length
+      ? `<div class="gchips">${labels.map((label, i) => `<span class="gchip ${g.edition && i === 0 ? 'edition' : ''}">${esc(label)}</span>`).join('')}</div>`
+      : '';
+
     return `<div class="gw"><button class="gcard ${g.cover ? 'hascov' : ''}" data-game="${esc(g.id)}" style="--a:${esc(g.color)};--b:${esc(g.color2)}">
-      <div class="slide-art">${gameArt(g)}</div>${cov}
+      <div class="slide-art">${gameArt(g)}</div>${cov}${chips}
       <div class="gtxt"><div class="gtitle">${esc(g.title)}</div><div class="gprice">${money(g.price)}</div></div>
     </button>${favBtn(g.id)}</div>`;
   }
