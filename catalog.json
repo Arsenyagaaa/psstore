@@ -148,6 +148,7 @@
       "id": "gta6",
       "title": "GTA 6",
       "price": 11500,
+      "cover": "webapp/img/gta6.jpg",
       "color": "#ff5aa8",
       "color2": "#2a0a4a",
       "art": "sunset",
