@@ -123,6 +123,7 @@
       "id": "fifa27",
       "title": "FIFA 27",
       "price": 6400,
+      "cover": "webapp/img/fifa27.jpg",
       "color": "#2fd4a0",
       "color2": "#06382b",
       "art": "pitch",
