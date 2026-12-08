@@ -949,7 +949,7 @@ function gameCard(g) {
     go('profile');
     setTimeout(() => { try { tg.close(); } catch (e) {} }, 1400);
   }
-  const uaFee = () => (catalog.ua_account_fee != null ? catalog.ua_account_fee : 80);
+  const uaFee = () => (catalog.ua_account_fee != null ? catalog.ua_account_fee : 150);
   const ckTotal = () => cartTotal() + (state.ck.ua ? uaFee() : 0);
 
   function renderCheckout() {
