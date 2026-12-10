@@ -217,18 +217,23 @@
   ],
   "reviews": [
     {
-      "name": "Евгений Сединкин",
+      "name": "Еvgenyi",
       "date": "04.12.2026",
       "text": "Все четко 💪!",
       "rating": 5
     },
     {
-      "name": "р (@rlatypovv)",
+      "name": "(Rodik)",
       "date": "07.12.2026",
       "text": "Спасибо, всё работает!",
       "rating": 5
     }
   ],
+        "name": "tatarrin",
+      "date": "07.12.2026",
+      "text": "Купил Росомаху, сделали в тчении 10 минут, игрушка крутая!",
+      "rating": 5
+    }
   "brand": "LUMO",
   "brand_tag": "GAMES · DIGITAL · MORE",
   "hero_sub": "Больше игр. Больше возможностей.",
