@@ -470,8 +470,52 @@ body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.tabbar{background:#252d3deF!important}}
 @media(prefers-reduced-motion:reduce){.tabbar::before,.tabbar .tab{transition:none}}
 </style> 
+
+<style id="lumo-intro-css">
+#lumo-intro{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:#050817;opacity:1;transition:opacity .28s ease;overflow:hidden;isolation:isolate;touch-action:manipulation}
+#lumo-intro[hidden]{display:none!important}
+#lumo-intro.leaving{opacity:0;pointer-events:none}
+#lumo-intro video{display:block;width:100%;height:100%;object-fit:contain;max-width:720px;pointer-events:none}
+#lumo-intro .intro-skip{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom,0px));right:18px;border:1px solid #a6b7dd35;background:#172033a8;color:#d8e2f4;font:500 13px system-ui,sans-serif;padding:11px 16px;border-radius:999px;cursor:pointer;z-index:1}
+@media(prefers-reduced-motion:reduce){#lumo-intro{display:none!important;transition:none}}
+</style>
 </head>
 <body>
+<div id="lumo-intro" hidden role="dialog" aria-label="Заставка LUMO">
+  <video id="lumo-intro-video" muted playsinline webkit-playsinline preload="none" aria-label="Анимация логотипа LUMO" disablepictureinpicture></video>
+  <button type="button" class="intro-skip" id="lumo-intro-skip">Пропустить →</button>
+</div>
+<script id="lumo-intro-js">
+(() => {
+  const layer = document.getElementById('lumo-intro');
+  const video = document.getElementById('lumo-intro-video');
+  const skip = document.getElementById('lumo-intro-skip');
+  // Direct review links must open without the intro.
+  if (new URLSearchParams(location.search).get('review') === '1' ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  let closed = false, deadline, startDeadline;
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearTimeout(deadline); clearTimeout(startDeadline);
+    video.pause();
+    layer.classList.add('leaving');
+    setTimeout(() => { layer.hidden = true; video.removeAttribute('src'); video.load(); }, 300);
+  }
+  skip.addEventListener('click', close);
+  video.addEventListener('ended', close, {once:true});
+  video.addEventListener('error', close, {once:true});
+  video.addEventListener('playing', () => clearTimeout(startDeadline), {once:true});
+  layer.hidden = false;
+  video.muted = true; video.defaultMuted = true;
+  deadline = setTimeout(close, 5500);
+  startDeadline = setTimeout(close, 1300);
+  video.src = 'webapp/video/intro.mp4';
+  try { const playback = video.play(); if (playback && playback.catch) playback.catch(close); }
+  catch (e) { close(); }
+})();
+</script>
+
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <linearGradient id="goldG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff0a0"/><stop offset=".5" stop-color="#ffd35c"/><stop offset="1" stop-color="#e8a317"/></linearGradient>
