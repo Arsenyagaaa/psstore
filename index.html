@@ -451,10 +451,13 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
 .hero-tier .ea-c{color:#e49ca9}.hero-tier .ea-p{color:var(--text)}.hero-tier .tagline{font-weight:500}.plan-switch{margin:0 14px 14px}.periods .badge{background:#f2d18a;color:#17130d}.periods .ps{font-size:10px}.periods .pp{font-size:16px}.periods .period{padding:12px 8px}.hero-tier .tier-title{margin-top:18px}.hero-tier .ea-t{margin-top:18px}.features.card{padding:14px}.features li{font-weight:500}.why{margin-bottom:14px}.hero-tier~main .cta{margin-bottom:10px}
 
 
-/* Home covers: show the entire original image, without cropping. */
+/* Home covers: fill the card neatly, without black bars. */
 .glass-carousel .feature-image,
+.home-popular .poster-img{object-fit:cover;object-position:center center}
 .glass-carousel .feature-cover[data-game="wolverine"] .feature-image,
-.home-popular .poster-img{object-fit:contain;object-position:center center}
+.home-popular [data-game="wolverine"] .poster-img{object-position:center 22%}
+.glass-carousel .feature-cover[data-game="gta6"] .feature-image,
+.home-popular [data-game="gta6"] .poster-img{object-position:center center}
 .glass-carousel .feature-cover,.home-popular .game-poster{background:#141827}
 </style> 
 </head>
