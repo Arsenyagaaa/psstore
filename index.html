@@ -510,6 +510,31 @@ body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
   const state = { view: 'home', tab: 'home', car: 0, tierId: null, periodId: null, ck: { ua: false, email: '', comment: '', save: true, how: false }, w: { amount: 200, ua: false, email: '', comment: '', how: false }, rv: { stars: 5, text: '', sent: false } };
   const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,20}$/;
   let catalog = null;
+  let legacyReviews = [], reviewSignature = '', reviewRequest = null;
+  async function refreshReviews() {
+    if (!catalog?.api) return;
+    if (reviewRequest) return reviewRequest;
+    reviewRequest = (async () => {
+      try {
+        const response = await fetch(catalog.api, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'published_reviews'}), signal:AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined});
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!data.ok || !Array.isArray(data.reviews)) return;
+        const all = [...legacyReviews], seen = new Set(all.map(r=>JSON.stringify([r.name,r.date,r.text,Number(r.rating)])));
+        for (const r of data.reviews) {
+          if (!r || typeof r.text !== 'string' || typeof r.name !== 'string' || !Number.isInteger(r.rating) || r.rating<1 || r.rating>5) continue;
+          const key=JSON.stringify([r.name,r.date,r.text,r.rating]);
+          if (!seen.has(key)) { seen.add(key); all.push(r); }
+        }
+        const sig=JSON.stringify(all);
+        if (sig===reviewSignature) return;
+        catalog.reviews=all; reviewSignature=sig;
+        if ((state.view==='home'||state.view==='reviews') && document.activeElement?.id!=='rvText') render();
+      } catch(e) { /* старые отзывы остаются доступными при сбое сети */ }
+    })();
+    try { await reviewRequest; } finally { reviewRequest=null; }
+  }
+
   let cart = [], favs = [], orders = [];
   const MAX_LINES = 6, MAX_QTY = 9;
   const store = {
@@ -1111,6 +1136,7 @@ body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
     app.innerHTML = '';
     render();
     window.scrollTo(0, 0);
+    if (view==='home'||view==='reviews') refreshReviews();
   }
 
 
@@ -1211,7 +1237,7 @@ body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 
   function reviewsHtml() {
     const list = catalog.reviews || [];
-    const body = list.length ? list.map(r => `<div class="rev">
+    const body = list.length ? list.slice().reverse().map(r => `<div class="rev">
         ${starsHtml(r.rating)}
         ${r.name ? `<b>${esc(r.name)}${r.date ? ` <small>· ${esc(r.date)}</small>` : ''}</b>` : ''}
         ${r.text ? `<p>${esc(r.text)}</p>` : ''}
@@ -1409,12 +1435,17 @@ body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
     }
     try {
       catalog = await loadCatalog();
+      legacyReviews = Array.isArray(catalog.reviews) ? catalog.reviews.slice() : [];
+      reviewSignature=JSON.stringify(legacyReviews);
       cart = store.get('ps_cart', []).filter(i => i && priceOf(i) != null)
         .map(i => ({ t: i.t, p: i.p, q: Math.min(MAX_QTY, Math.max(1, i.q | 0)) })).slice(0, MAX_LINES);
       favs = store.get('ps_fav', []).filter(id => itemOf(id));
       orders = store.get('ps_orders', []);
       state.ck.email = store.get('ps_email', '') || ''; state.w.email = state.ck.email;
+      if (new URLSearchParams(location.search).get('review')==='1') state.view='reviews';
       render();
+      refreshReviews();
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden) refreshReviews();});
     } catch (e) {
       app.innerHTML = '<div class="err">Не удалось загрузить каталог.<br>Попробуйте открыть магазин ещё раз.</div>';
     }

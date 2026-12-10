@@ -1,19 +1,25 @@
 import asyncio
+import hashlib
+import hmac
 import html
 import json
 import logging
 import os
 import re
+import sqlite3
+import uuid
+from contextlib import closing
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.filters import CommandObject, CommandStart
 from aiogram.types import (
     CallbackQuery,
     FSInputFile,
@@ -28,6 +34,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiohttp import web
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -35,13 +42,17 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 ADMIN_ID = int(os.getenv("ADMIN_ID") or 0)
 # Адрес Mini App (https). Пока пусто — бот работает только с каталогом в чате.
-WEBAPP_BASE = (os.getenv("WEBAPP_URL") or "").strip()
-WEBAPP_FILE = (os.getenv("WEBAPP_FILE") or "").strip()  # например lumo.html; пусто = старый дизайн
-WEBAPP_URL = (WEBAPP_BASE.rstrip("/") + "/" + WEBAPP_FILE) if (WEBAPP_BASE and WEBAPP_FILE) else WEBAPP_BASE
+WEBAPP_URL = (os.getenv("WEBAPP_URL") or "").strip()
 # Ссылка на Telegram-канал, например https://t.me/mychannel (пусто — кнопки не будет)
 CHANNEL_URL = (os.getenv("CHANNEL_URL") or "").strip()
 # Username менеджера без @, например manager_name (пусто — кнопки не будет)
 MANAGER_USERNAME = (os.getenv("MANAGER_USERNAME") or "").strip().lstrip("@")
+
+# Порт локального HTTP-сервера для заказов из Mini App (наружу его открывает Caddy/nginx по HTTPS)
+API_PORT = int(os.getenv("API_PORT") or 8081)
+_u = urlsplit(WEBAPP_URL)
+# Откуда браузер имеет право слать заказы: адрес витрины без пути
+API_ALLOWED_ORIGIN = f"{_u.scheme}://{_u.netloc}" if _u.scheme and _u.netloc else ""
 
 BASE_DIR = Path(__file__).parent
 # Один общий каталог для бота и для Mini App
@@ -51,6 +62,7 @@ DEFAULT_WELCOME = (
     "<b>Добро пожаловать в {shop_name}!</b>\n\n"
     "Подписки PlayStation в одном месте:\n\n"
     "• Выбирайте PS Plus Essential, Extra, Deluxe и EA Play\n"
+    "• Игры PlayStation и пополнение кошелька PSN (Украина)\n"
     "• Сроки: 1, 3 и 12 месяцев, цены в рублях\n"
     "• Оформите заказ, и менеджер поможет с оплатой и активацией\n"
     "• Остались вопросы? Нажмите «Поддержка»"
@@ -69,15 +81,6 @@ def load_catalog() -> dict:
     """
     with CATALOG_PATH.open(encoding="utf-8") as f:
         raw = json.load(f)
-    # Игры и цена нового аккаунта лежат в games.json рядом с catalog.json
-    extra: dict = {}
-    games_path = CATALOG_PATH.with_name("games.json")
-    if games_path.exists():
-        try:
-            with games_path.open(encoding="utf-8") as f:
-                extra = json.load(f)
-        except (OSError, ValueError):
-            logging.exception("Не удалось прочитать games.json")
     period_titles = {p["id"]: p["title"] for p in raw["periods"]}
     products = []
     for t in raw["tiers"]:
@@ -102,15 +105,17 @@ def load_catalog() -> dict:
             "description": g.get("desc", ""),
             "options": [{"id": "g", "title": "Игра", "price": int(g["price"])}],
         }
-        for g in extra.get("games", raw.get("games", []))
+        for g in raw.get("games", [])
     ]
     return {
-        "shop_name": extra.get("shop_name", raw["shop_name"]),
-        "wallet": extra.get("wallet") or raw.get("wallet"),
+        "shop_name": raw["shop_name"],
         "games": games,
         "welcome_text": raw.get("welcome_text") or DEFAULT_WELCOME,
         "currency": raw["currency"],
-        "ua_account_fee": int(extra.get("ua_account_fee", raw.get("ua_account_fee", 80))),
+        "ua_account_fee": int(raw.get("ua_account_fee", 80)),
+        "uah_rate": float(raw.get("uah_rate", 5)),
+        "uah_min": int(raw.get("uah_min", 200)),
+        "uah_max": int(raw.get("uah_max", 50000)),
         "categories": [{"id": "psplus", "title": "🎮 PlayStation Plus", "products": products}],
     }
 
@@ -230,7 +235,8 @@ async def send_admin_order(bot: Bot, user: User, source: str, lines: list[str], 
     )
     link = f"https://t.me/{user.username}" if user.username else f"tg://user?id={user.id}"
     markup = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="Написать клиенту", url=link)]]
+        inline_keyboard=[[InlineKeyboardButton(text="Написать клиенту", url=link)],
+                         [InlineKeyboardButton(text="✅ Заказ выполнен", callback_data=f"order_done:{number}:{user.id}")]]
     )
     try:
         try:
@@ -277,6 +283,34 @@ def parse_cart(catalog: dict, raw: str) -> list[tuple[dict, dict, int]] | None:
     return items or None
 
 
+def client_receipt(lines: list[str], total: str, ua: bool, email: str, comment: str) -> str:
+    """Сообщение клиенту после заявки: состав, аккаунт, комментарий и как пойдёт дальше."""
+    if ua:
+        account = "🔑 Аккаунт: создадим новый украинский"
+    elif email:
+        account = f"📧 Аккаунт: <code>{html.escape(email)}</code>"
+    else:
+        account = "📧 Аккаунт: менеджер уточнит в чате"
+    parts = [
+        "✅ <b>Заявка принята!</b>",
+        "",
+        "\n".join(lines),
+        f"Итого: <b>{total}</b>",
+        "",
+        account,
+    ]
+    if comment:
+        parts.append(f"💬 Комментарий: {html.escape(comment)}")
+    parts += [
+        "",
+        "🔐 <b>Пароль в магазине вводить не нужно.</b> Менеджер напишет вам в этом чате "
+        "и, если он понадобится, запросит его здесь. Не публикуйте пароль в открытых чатах и группах.",
+        "",
+        "⏱ Менеджер скоро свяжется с вами в Telegram. Пожалуйста, оставайтесь на связи.",
+    ]
+    return "\n".join(parts)
+
+
 RECENT_ORDERS: dict[tuple, float] = {}
 DUPLICATE_WINDOW = 90  # секунд
 
@@ -290,53 +324,6 @@ def is_duplicate_order(user_id: int, key: str) -> bool:
         return True
     RECENT_ORDERS[(user_id, key)] = now
     return False
-
-
-def fmt_uah(n: int) -> str:
-    return f"{n:,}".replace(",", " ") + " ₴"
-
-
-async def process_wallet_order(
-    message: Message, bot: Bot, uah: int, ua: bool = False, email: str = "", comment: str = ""
-) -> None:
-    """Пополнение кошелька PSN Украина: сумму в рублях считаем сами по курсу из games.json."""
-    catalog = load_catalog()
-    w = catalog.get("wallet")
-    if not w:
-        await message.answer("Пополнение пока недоступно. Напишите менеджеру.")
-        return
-    if not (int(w["min"]) <= uah <= int(w["max"])):
-        await message.answer(f"Сумма пополнения: от {fmt_uah(int(w['min']))} до {fmt_uah(int(w['max']))}.")
-        return
-    if is_duplicate_order(message.from_user.id, f"wallet|{uah}|{ua}|{email}|{comment}"):
-        await message.answer(DUPLICATE_TEXT)
-        return
-    rub = round(uah * float(w["rate"]))
-    fee = catalog["ua_account_fee"] if ua else 0
-    total = rub + fee
-    lines = [f"• Пополнение кошелька PSN Украина: {fmt_uah(uah)} × {w['rate']} ₽ = {money(catalog, rub)}"]
-    if ua:
-        lines.append(f"• Новый украинский аккаунт = {money(catalog, fee)}")
-        lines.append("Аккаунт: нужно создать украинский")
-    elif email:
-        lines.append(f"Аккаунт (email): <code>{html.escape(email)}</code>")
-    else:
-        lines.append("Аккаунт: не указан, уточните в чате")
-    if comment:
-        lines.append(f"Комментарий: {html.escape(comment)}")
-    await send_admin_order(bot, message.from_user, "Mini App (пополнение)", lines, money(catalog, total))
-    markup = None
-    if MANAGER_USERNAME:
-        markup = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="Поддержка", url=f"https://t.me/{MANAGER_USERNAME}")]]
-        )
-    await message.answer(
-        "✅ <b>Заявка принята!</b>\n"
-        f"Пополнение кошелька PSN Украина: {fmt_uah(uah)}\n"
-        f"Итого: <b>{money(catalog, total)}</b>\n"
-        "Менеджер скоро свяжется с вами в Telegram.",
-        reply_markup=markup,
-    )
 
 
 DUPLICATE_TEXT = "Эта заявка уже принята, повторно отправлять не нужно. Менеджер скоро свяжется с вами."
@@ -378,7 +365,7 @@ async def process_cart_order(
         account_line = "Аккаунт: не указан, уточните в чате"
     admin_lines.append(account_line)
     if comment:
-        admin_lines.append(f"Комментарий: {html.escape(comment)}")
+        admin_lines.append(f"💬 Комментарий клиента: {html.escape(comment)}")
     await send_admin_order(bot, message.from_user, source, admin_lines, money(catalog, total))
 
     markup = None
@@ -392,10 +379,7 @@ async def process_cart_order(
     if ua:
         client_lines.append("• Новый украинский аккаунт")
     await message.answer(
-        "✅ <b>Заявка принята!</b>\n"
-        + "\n".join(client_lines)
-        + f"\nИтого: <b>{money(catalog, total)}</b>\n"
-        "Менеджер скоро свяжется с вами в Telegram.",
+        client_receipt(client_lines, money(catalog, total), ua, email, comment),
         reply_markup=markup,
     )
 
@@ -406,6 +390,74 @@ async def handle_cart_order(message: Message, bot: Bot, raw: str) -> None:
     if ua:
         raw = raw[:-2]
     await process_cart_order(message, bot, raw, ua=ua)
+
+def uah(value: int) -> str:
+    return f"{value:,}".replace(",", " ") + " ₴"
+
+
+async def process_wallet_order(
+    message: Message,
+    bot: Bot,
+    amount: int,
+    ua: bool = False,
+    email: str = "",
+    comment: str = "",
+    source: str = "Mini App (кошелёк)",
+) -> None:
+    """Пополнение кошелька PSN (Украина). Курс и лимиты берём из каталога, а не от клиента."""
+    if is_duplicate_order(message.from_user.id, f"wallet|{amount}|{ua}|{email}|{comment}"):
+        await message.answer(DUPLICATE_TEXT)
+        return
+    catalog = load_catalog()
+    if not catalog["uah_min"] <= amount <= catalog["uah_max"]:
+        await message.answer(
+            f"Сумма пополнения: от {uah(catalog['uah_min'])} до {uah(catalog['uah_max'])}. "
+            "Откройте магазин заново."
+        )
+        return
+    rate = catalog["uah_rate"]
+    rate_c = int(round(rate * 100))  # курс в копейках
+    rub = (amount * rate_c + 50) // 100  # как на странице: округление .5 вверх
+    fee = catalog["ua_account_fee"] if ua else 0
+    total = rub + fee
+    rate_text = f"{rate:.2f}".replace(".", ",")
+
+    admin_lines = [f"• Пополнение кошелька PSN (Украина): {uah(amount)} × {rate_text} = {money(catalog, rub)}"]
+    if ua:
+        admin_lines.append(f"• Новый украинский аккаунт = {money(catalog, fee)}")
+        admin_lines.append("Аккаунт: нужно создать украинский")
+    elif email:
+        admin_lines.append(f"Аккаунт (email): <code>{html.escape(email)}</code>")
+    else:
+        admin_lines.append("Аккаунт: не указан, уточните в чате")
+    if comment:
+        admin_lines.append(f"💬 Комментарий клиента: {html.escape(comment)}")
+    await send_admin_order(bot, message.from_user, source, admin_lines, money(catalog, total))
+
+    markup = None
+    if MANAGER_USERNAME:
+        markup = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="Поддержка", url=f"https://t.me/{MANAGER_USERNAME}")]]
+        )
+    client_lines = [f"• Пополнение кошелька PSN (Украина): {uah(amount)}"]
+    if ua:
+        client_lines.append("• Новый украинский аккаунт")
+    await message.answer(
+        client_receipt(client_lines, money(catalog, total), ua, email, comment),
+        reply_markup=markup,
+    )
+
+
+async def handle_wallet_link(message: Message, bot: Bot, raw: str) -> None:
+    """Ссылка /start w_<сумма>[_u] (суффикс _u: нужен новый украинский аккаунт)."""
+    parts = raw.split("_")
+    ua = parts[-1] == "u"
+    if ua:
+        parts = parts[:-1]
+    if len(parts) != 1 or not parts[0].isdigit() or len(parts[0]) > 7:
+        await message.answer("Не удалось разобрать заявку. Откройте магазин заново.")
+        return
+    await process_wallet_order(message, bot, int(parts[0]), ua=ua, source="Mini App (кошелёк, без email)")
 
 
 # ---------- Обработчики ----------
@@ -441,11 +493,7 @@ async def cmd_start_order(message: Message, command: CommandObject, bot: Bot) ->
         await handle_cart_order(message, bot, args[2:])
         return
     if args.startswith("w_"):
-        bits = args[2:].split("_")
-        if bits[0].isdigit() and len(bits[0]) <= 6 and bits[1:] in ([], ["u"]):
-            await process_wallet_order(message, bot, int(bits[0]), ua=bits[1:] == ["u"])
-        else:
-            await message.answer("Не удалось разобрать заявку. Откройте магазин заново.")
+        await handle_wallet_link(message, bot, args[2:])
         return
     parts = args.split("_")
     if len(parts) != 3 or parts[0] != "o":
@@ -475,32 +523,6 @@ async def cmd_start_order(message: Message, command: CommandObject, bot: Bot) ->
         "Менеджер скоро свяжется с вами в Telegram.",
         reply_markup=markup,
     )
-
-
-def shop_keyboard(file: str) -> ReplyKeyboardMarkup:
-    url = f"{WEBAPP_BASE.rstrip('/')}/{file}" if file else WEBAPP_BASE
-    sep = "&" if "?" in url else "?"
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text="🛍 Открыть магазин", web_app=WebAppInfo(url=f"{url}{sep}kb=1"))]],
-        resize_keyboard=True,
-        is_persistent=True,
-    )
-
-
-@dp.message(Command("lumo"))
-async def cmd_lumo(message: Message) -> None:
-    """Только для админа: кнопка магазина с новым дизайном (остальные клиенты ничего не заметят)."""
-    if message.from_user.id != ADMIN_ID or not WEBAPP_BASE:
-        return
-    await message.answer("Новый дизайн LUMO: нажмите кнопку «Открыть магазин» внизу.", reply_markup=shop_keyboard("lumo.html"))
-
-
-@dp.message(Command("classic"))
-async def cmd_classic(message: Message) -> None:
-    """Только для админа: вернуть кнопку старого дизайна."""
-    if message.from_user.id != ADMIN_ID or not WEBAPP_BASE:
-        return
-    await message.answer("Старый дизайн: нажмите кнопку «Открыть магазин» внизу.", reply_markup=shop_keyboard("index.html"))
 
 
 @dp.message(CommandStart())
@@ -536,6 +558,145 @@ async def cmd_start(message: Message) -> None:
         pass
 
 
+# ---------- Отзывы: отдельная база, не зависит от catalog.json ----------
+REVIEWS_DB = BASE_DIR / "lumo_reviews.sqlite3"
+
+class ReviewError(Exception):
+    pass
+
+
+def review_db():
+    db = sqlite3.connect(REVIEWS_DB, timeout=5)
+    os.chmod(REVIEWS_DB, 0o600)
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS reviews (
+            id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT NOT NULL,
+            rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), text TEXT NOT NULL,
+            date TEXT NOT NULL, created INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected'))
+        );
+        CREATE INDEX IF NOT EXISTS reviews_user_time ON reviews(user_id, created);
+        CREATE TABLE IF NOT EXISTS completed_orders (
+            order_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, completed INTEGER NOT NULL
+        );
+    """)
+    return db
+
+
+def published_reviews():
+    with closing(review_db()) as db:
+        return [dict(row) for row in db.execute(
+            "SELECT id, name, date, text, rating FROM reviews WHERE status='approved' ORDER BY created,id"
+        )]
+
+
+async def submit_review(message, bot, rv):
+    stars = rv.get('stars')
+    text = rv.get('text')
+    if type(stars) is not int or not 1 <= stars <= 5 or not isinstance(text, str) or not text.strip() or len(text.strip()) > 500:
+        raise ReviewError('Укажите оценку и текст отзыва (до 500 символов).')
+    if not ADMIN_ID:
+        raise ReviewError('Приём отзывов временно недоступен.')
+    text = text.strip()
+    user = message.from_user
+    uid = user.id
+    name = (user.full_name or 'Покупатель')[:100]
+    now = int(time.time())
+    rid = uuid.uuid4().hex
+    date = datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y')
+    with closing(review_db()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        same = db.execute("SELECT id FROM reviews WHERE user_id=? AND rating=? AND text=? AND created>? AND status IN ('pending','approved')", (uid, stars, text, now-86400)).fetchone()
+        if same:
+            return
+        count = db.execute('SELECT COUNT(*) FROM reviews WHERE user_id=? AND created>?', (uid, now-86400)).fetchone()[0]
+        if count >= 3:
+            raise ReviewError('Не более трёх отзывов в сутки. Попробуйте завтра.')
+        db.execute('INSERT INTO reviews VALUES (?,?,?,?,?,?,?,?)', (rid, uid, name, stars, text, date, now, 'pending'))
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text='✅ Опубликовать', callback_data=f'rv_publish:{rid}'),
+        InlineKeyboardButton(text='❌ Отклонить', callback_data=f'rv_reject:{rid}'),
+    ]])
+    who = '@' + user.username if user.username else str(uid)
+    try:
+        await bot.send_message(ADMIN_ID, f'💬 <b>Новый отзыв</b>\n{html.escape(name)} ({html.escape(who)})\n' + '★'*stars + '☆'*(5-stars) + '\n' + html.escape(text), reply_markup=markup)
+    except Exception:
+        with closing(review_db()) as db, db:
+            db.execute("DELETE FROM reviews WHERE id=? AND status='pending'", (rid,))
+        logging.exception('Не удалось доставить отзыв администратору')
+        raise ReviewError('Не удалось отправить отзыв. Попробуйте ещё раз.')
+    try:
+        await message.answer('✅ Спасибо! Отзыв отправлен на проверку. После одобрения он появится в магазине.')
+    except Exception:
+        logging.warning('Не удалось уведомить клиента об отправке отзыва', exc_info=True)
+
+
+@dp.callback_query(F.data.startswith("rv_"))
+async def cb_review_moderate(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer('Нет доступа.', show_alert=True)
+        return
+    action, _, rid = (callback.data or '').partition(':')
+    if action not in ('rv_publish', 'rv_reject') or not re.fullmatch(r'[0-9a-f]{32}', rid):
+        await callback.answer('Это старая заявка. Попросите клиента отправить отзыв повторно.', show_alert=True)
+        return
+    status = 'approved' if action == 'rv_publish' else 'rejected'
+    with closing(review_db()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT user_id,status FROM reviews WHERE id=?', (rid,)).fetchone()
+        changed = bool(row and row['status'] == 'pending' and db.execute('UPDATE reviews SET status=? WHERE id=? AND status=\'pending\'', (status,rid)).rowcount)
+    if not changed:
+        await callback.answer('Отзыв уже обработан или не найден.', show_alert=True)
+        return
+    label = '✅ Опубликован' if status == 'approved' else '❌ Отклонён'
+    await callback.answer(label)
+    try:
+        await callback.message.edit_text(callback.message.html_text + '\n\n' + label, reply_markup=None)
+    except Exception:
+        logging.warning('Не удалось обновить сообщение модерации', exc_info=True)
+    try:
+        await callback.bot.send_message(row['user_id'], '✅ Ваш отзыв опубликован! Спасибо за покупку.' if status == 'approved' else 'Ваш отзыв не прошёл проверку. Вы можете написать новый.')
+    except Exception:
+        logging.warning('Не удалось уведомить автора отзыва', exc_info=True)
+
+
+@dp.callback_query(F.data.startswith('order_done:'))
+async def cb_order_done(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer('Нет доступа.', show_alert=True)
+        return
+    parts = (callback.data or '').split(':')
+    if len(parts) != 3 or not all(v.isdigit() for v in parts[1:]):
+        await callback.answer('Некорректная заявка.', show_alert=True)
+        return
+    number, uid = map(int, parts[1:])
+    with closing(review_db()) as db, db:
+        inserted = db.execute('INSERT OR IGNORE INTO completed_orders VALUES (?,?,?)', (number, uid, int(time.time()))).rowcount
+    if not inserted:
+        await callback.answer('Заказ уже отмечен выполненным.')
+        return
+    markup = None
+    if WEBAPP_URL:
+        from urllib.parse import urlsplit, urlunsplit, urlencode, parse_qsl
+        u = urlsplit(WEBAPP_URL)
+        query = urlencode([*[(k,v) for k,v in parse_qsl(u.query) if k != 'review'], ('review','1')])
+        url = urlunsplit((u.scheme,u.netloc,u.path,query,u.fragment))
+        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='⭐ Оставить отзыв', web_app=WebAppInfo(url=url))]])
+    try:
+        await callback.bot.send_message(uid, f'✅ Заказ №{number} выполнен! Спасибо, что выбрали LUMO. Будем рады вашему отзыву о покупке.', reply_markup=markup)
+    except Exception:
+        with closing(review_db()) as db, db:
+            db.execute('DELETE FROM completed_orders WHERE order_id=? AND user_id=?', (number,uid))
+        await callback.answer('Не удалось отправить сообщение клиенту. Попробуйте ещё раз.', show_alert=True)
+        return
+    await callback.answer('Заказ выполнен. Клиенту отправлено приглашение оставить отзыв.')
+    try:
+        await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[b for b in row if not (b.callback_data or '').startswith('order_done:')] for row in callback.message.reply_markup.inline_keyboard if any(not (b.callback_data or '').startswith('order_done:') for b in row)]))
+    except Exception:
+        logging.warning('Не удалось обновить кнопки заказа', exc_info=True)
+
+
 @dp.callback_query(F.data == "open_catalog")
 async def cb_open_catalog(callback: CallbackQuery) -> None:
     # Приветствие может быть фото, которое нельзя «переписать» в текст, поэтому шлём новое сообщение
@@ -553,27 +714,35 @@ async def on_webapp_order(message: Message, bot: Bot) -> None:
     except ValueError:
         await message.answer("Не удалось прочитать заказ. Попробуйте ещё раз.")
         return
+    await handle_webapp_payload(message, bot, data)
 
-    # Пополнение кошелька (поддерживаем оба формата: wallet как dict и wallet как int)
+
+async def handle_webapp_payload(message, bot: Bot, data: dict) -> None:
+    """Разбор заказа или отзыва из Mini App. message — Message или ApiMessage (заказ по HTTP)."""
+    # Отзыв клиента
+    if 'review' in data:
+        try:
+            if not isinstance(data['review'], dict):
+                raise ReviewError('Некорректный отзыв.')
+            await submit_review(message, bot, data['review'])
+        except ReviewError as e:
+            if isinstance(message, ApiMessage):
+                raise
+            await message.answer(html.escape(str(e)))
+        return
+    # Пополнение кошелька PSN (Украина)
     if "wallet" in data:
-        raw_w = data["wallet"]
-        if isinstance(raw_w, dict):
-            uah = raw_w.get("uah")
-            ua = raw_w.get("ua") is True
-            email = str(raw_w.get("email") or "").strip()[:254]
-            comment = str(raw_w.get("comment") or "").strip()[:300]
-        else:
-            uah = raw_w
-            ua = data.get("ua") is True
-            email = str(data.get("email") or "").strip()[:254]
-            comment = str(data.get("comment") or "").strip()[:300]
-        if isinstance(uah, bool) or not isinstance(uah, int):
-            await message.answer("Не удалось прочитать заявку. Попробуйте ещё раз.")
+        amount = data.get("wallet")
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            await message.answer("Не удалось прочитать заказ. Попробуйте ещё раз.")
             return
+        ua = data.get("ua") is True
+        email = str(data.get("email") or "").strip()[:254]
         if not ua and email and not EMAIL_RE.match(email):
-            await message.answer("Email аккаунта указан неверно. Откройте магазин и оформите заявку заново.")
+            await message.answer("Email аккаунта указан неверно. Откройте магазин и оформите заказ заново.")
             return
-        await process_wallet_order(message, bot, uah, ua=ua, email=email, comment=comment)
+        comment = str(data.get("comment") or "").strip()[:300]
+        await process_wallet_order(message, bot, amount, ua=ua, email=email, comment=comment)
         return
 
     # Новый формат: корзина с данными аккаунта
@@ -681,6 +850,118 @@ async def cb_order(callback: CallbackQuery, bot: Bot) -> None:
 
 # ---------- Запуск ----------
 
+# ---------- HTTP-приём заказов из Mini App ----------
+
+class ApiMessage:
+    """Заменяет Message для заказа, пришедшего по HTTP: нужны только from_user и answer."""
+
+    def __init__(self, bot: Bot, user: User) -> None:
+        self._bot = bot
+        self.from_user = user
+
+    async def answer(self, text: str, reply_markup=None, **kwargs):
+        return await self._bot.send_message(self.from_user.id, text, reply_markup=reply_markup, **kwargs)
+
+
+def validate_init_data(init_data: str, max_age: int = 86400) -> dict | None:
+    """Проверяет подпись Telegram (initData) и возвращает данные пользователя или None."""
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        received = pairs.pop("hash", "")
+        if not received:
+            return None
+        check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, received):
+            return None
+        if time.time() - int(pairs.get("auth_date", "0")) > max_age:
+            return None
+        user = json.loads(pairs.get("user", ""))
+        return user if isinstance(user, dict) and isinstance(user.get("id"), int) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _cors(request: web.Request) -> dict:
+    origin = request.headers.get("Origin", "")
+    if not API_ALLOWED_ORIGIN or origin != API_ALLOWED_ORIGIN:
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Vary": "Origin",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Max-Age": "600",
+    }
+
+
+async def api_options(request: web.Request) -> web.Response:
+    return web.Response(status=204, headers=_cors(request))
+
+
+async def api_health(request: web.Request) -> web.Response:
+    return web.json_response({"ok": True})
+
+
+async def api_order(request: web.Request) -> web.Response:
+    headers = _cors(request)
+    if not headers:
+        return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+    try:
+        body = await request.json()
+        # Публичное чтение только одобренных отзывов, без персональных ID.
+        # Используем уже работающий адрес /api/order: nginx/Caddy не надо менять.
+        if isinstance(body, dict) and body.get('action') == 'published_reviews':
+            return web.json_response({'ok': True, 'reviews': published_reviews()}, headers={**headers, 'Cache-Control': 'no-store'})
+        init_data, payload = body.get("initData"), body.get("payload")
+        if not isinstance(init_data, str) or not isinstance(payload, dict):
+            raise ValueError
+    except (ValueError, AttributeError):
+        return web.json_response({"ok": False, "error": "Некорректный запрос"}, status=400, headers=headers)
+    user_data = validate_init_data(init_data)
+    if not user_data:
+        return web.json_response(
+            {"ok": False, "error": "Не удалось подтвердить Telegram. Откройте магазин заново."},
+            status=401, headers=headers,
+        )
+    bot: Bot = request.app["bot"]
+    user = User(
+        id=user_data["id"],
+        is_bot=False,
+        first_name=str(user_data.get("first_name") or ""),
+        last_name=user_data.get("last_name"),
+        username=user_data.get("username"),
+    )
+    try:
+        await handle_webapp_payload(ApiMessage(bot, user), bot, payload)
+    except ReviewError as e:
+        return web.json_response({'ok': False, 'error': str(e)}, status=400, headers=headers)
+    except TelegramForbiddenError:
+        return web.json_response(
+            {"ok": False, "error": "Сначала откройте чат с ботом и нажмите Start."}, status=409, headers=headers
+        )
+    except Exception:
+        logging.exception("Ошибка при обработке заказа по HTTP")
+        return web.json_response(
+            {"ok": False, "error": "Не удалось отправить заявку. Попробуйте ещё раз."}, status=500, headers=headers
+        )
+    return web.json_response({"ok": True}, headers=headers)
+
+
+async def start_api(bot: Bot) -> web.AppRunner:
+    app = web.Application(client_max_size=32 * 1024)
+    app["bot"] = bot
+    app.router.add_post("/api/order", api_order)
+    app.router.add_options("/api/order", api_options)
+    app.router.add_get("/api/health", api_health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", API_PORT).start()
+    logging.info("HTTP-приём заказов: 127.0.0.1:%s", API_PORT)
+    return runner
+
+
 async def main() -> None:
     if not BOT_TOKEN:
         raise SystemExit("Не задан BOT_TOKEN. Проверьте файл .env.")
@@ -694,7 +975,12 @@ async def main() -> None:
             )
         except Exception:
             logging.exception("Не удалось настроить кнопку меню")
-    await dp.start_polling(bot)
+    runner = await start_api(bot) if WEBAPP_URL else None
+    try:
+        await dp.start_polling(bot)
+    finally:
+        if runner:
+            await runner.cleanup()
 
 
 if __name__ == "__main__":
