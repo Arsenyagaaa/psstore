@@ -451,14 +451,15 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
 .hero-tier .ea-c{color:#e49ca9}.hero-tier .ea-p{color:var(--text)}.hero-tier .tagline{font-weight:500}.plan-switch{margin:0 14px 14px}.periods .badge{background:#f2d18a;color:#17130d}.periods .ps{font-size:10px}.periods .pp{font-size:16px}.periods .period{padding:12px 8px}.hero-tier .tier-title{margin-top:18px}.hero-tier .ea-t{margin-top:18px}.features.card{padding:14px}.features li{font-weight:500}.why{margin-bottom:14px}.hero-tier~main .cta{margin-bottom:10px}
 
 
-/* Home covers: fill the card neatly, without black bars. */
-.glass-carousel .feature-image,
-.home-popular .poster-img{object-fit:cover;object-position:center center}
-.glass-carousel .feature-cover[data-game="wolverine"] .feature-image,
-.home-popular [data-game="wolverine"] .poster-img{object-position:center 22%}
-.glass-carousel .feature-cover[data-game="gta6"] .feature-image,
-.home-popular [data-game="gta6"] .poster-img{object-position:center center}
-.glass-carousel .feature-cover,.home-popular .game-poster{background:#141827}
+/* Glass 2.1: home showcase only */
+.glass-carousel .feature-cover{aspect-ratio:16/9;position:relative;display:flex;align-items:stretch;overflow:hidden;isolation:isolate;background:linear-gradient(110deg,#151a29,var(--banner-tone,#35415d))}
+.feature-cover .banner-art{display:block;width:auto;height:100%;aspect-ratio:1;object-fit:contain;position:relative;flex:0 0 auto;z-index:1}
+.feature-cover .banner-label{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:10px 8px 10px 14px;position:relative;z-index:2;overflow-wrap:normal}
+.banner-label small{font-size:10px;font-weight:700;letter-spacing:.06em;color:#f2d18a;text-transform:uppercase;line-height:1.3}.banner-label b{font-size:clamp(14px,4.8vw,24px);font-weight:850;line-height:1.05}.banner-label em{font-size:11px;font-style:normal;color:#e4e4ee;line-height:1.3}
+.feature-cover[data-game="wolverine"]{background:linear-gradient(110deg,#31290e,#c9a52e)}.feature-cover[data-game="gta6"]{background:linear-gradient(110deg,#251838,#7d3869)}.feature-cover[data-game="fifa27"]{background:linear-gradient(110deg,#141e2c,#2e3c50)}
+.deluxe-art{display:block;width:100%;height:100%;background:radial-gradient(ellipse at 72% 40%,#795a26,#24201b 80%)}.deluxe-art svg{display:block;width:100%;height:100%}.feature-cover .deluxe-art{position:absolute;inset:0}
+.glass-carousel .feature-copy{display:flex;flex-direction:column;flex:1}.glass-carousel .feature-card{display:flex;flex-direction:column}.glass-carousel .feature-bottom{margin-top:auto}.glass-carousel .dot{border:0;cursor:pointer;padding:0;flex-shrink:0}.glass-carousel .dots{align-items:center}
+.games.home-popular{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;gap:10px;padding:12px 14px 5px;scroll-padding-inline:14px;-webkit-overflow-scrolling:touch}.home-popular::-webkit-scrollbar{display:none}.home-popular .glass-game{flex:0 0 calc((100% - 10px)/2);min-width:0;scroll-snap-align:start;display:flex;flex-direction:column}.home-popular .game-poster{aspect-ratio:1;flex-shrink:0;background:#141827}.home-popular .poster-img{object-fit:contain;object-position:center}.home-popular .game-copy{flex:1}.home-popular .game-name{line-height:1.3}.home-popular .small-buy{margin-top:auto}.home-popular .glass-game .fav{top:8px;right:8px}.home-popular .platform{max-width:calc(100% - 42px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style> 
 </head>
 <body>
@@ -762,6 +763,7 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
     track.scrollLeft = slideLeft(track, slides[state.car] || slides[0]);
     mark(activeSlide(track));
     track.addEventListener('scroll', () => mark(activeSlide(track)), { passive: true });
+    dots.forEach((dot,i)=>dot.addEventListener('click',()=>{carPauseUntil=Date.now()+8000;track.scrollTo({left:slideLeft(track,slides[i]),behavior:'smooth'});}));
     ['touchstart', 'pointerdown', 'wheel'].forEach(ev =>
       track.addEventListener(ev, () => { carPauseUntil = Date.now() + 8000; }, { passive: true }));
     if (slides.length < 2) return;
@@ -769,7 +771,7 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
       if (Date.now() < carPauseUntil || document.hidden) return;
       const next = (activeSlide(track) + 1) % slides.length;
       track.scrollTo({ left: slideLeft(track, slides[next]), behavior: 'smooth' });
-    }, 4500);
+    }, 5000);
   }
 
   function miniHero(title) {
@@ -794,13 +796,23 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
     return out;
   }
 
+  function deluxeArt(wide=false) {
+    const plus = `<g transform="translate(${wide?250:80} ${wide?86:57}) rotate(-12)"><path d="M-12-37H12V-12H37V12H12V37H-12V12H-37V-12H-12Z" fill="#edc66f" stroke="#ffebae" stroke-width="1.5" transform="${wide?'scale(1.4)':''}"/><g transform="${wide?'scale(1.4)':''}" fill="none" stroke="#795721" stroke-width="1.8"><path d="M-5-24H5L0-33Z"/><circle cx="24" cy="0" r="5"/><path d="M-29-5L-19 5M-19-5L-29 5"/><rect x="-5" y="20" width="10" height="10" rx="1"/></g></g>`;
+    return `<div class="deluxe-art"><svg viewBox="0 0 ${wide?'320 180':'160 160'}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${plus}${wide?'<g fill="#f2d18a"><text x="18" y="50" font-size="16" font-weight="600">PlayStation Plus</text><text x="18" y="87" font-size="30" font-weight="800">DELUXE</text><rect x="18" y="104" width="132" height="27" rx="6"/><text x="84" y="122" text-anchor="middle" font-size="12" font-weight="800" fill="#241c10">12 МЕСЯЦЕВ</text><text x="18" y="150" font-size="10" fill="#e9dcc2">Больше возможностей для игры</text></g>':'<g text-anchor="middle" fill="#f2d18a"><text x="80" y="109" font-size="14" font-weight="600">PlayStation Plus</text><text x="80" y="130" font-size="15" font-weight="800" letter-spacing="3">DELUXE</text><text x="80" y="148" font-size="10" fill="#e9dcc2">12 МЕСЯЦЕВ</text></g>'}</svg></div>`;
+  }
+  function deluxePopular(t) {
+    const added=cart.some(i=>i.t===t.id&&i.p==='12m');
+    return `<article class="glass-game"><button class="game-poster" data-tier="deluxe" data-preset-period="12m">${deluxeArt()}<span class="platform">Подписка</span></button>${favBtn(t.id)}<div class="game-copy"><button class="game-name" data-tier="deluxe" data-preset-period="12m">PS Plus Deluxe</button><small>12 месяцев</small><b class="gold-price">${money(t.prices['12m'])}</b><button class="small-buy ${added?'added':''}" ${added?'data-tab="cart"':'data-popadd="deluxe"'}>${added?'✓ В корзине':'В корзину'}</button></div></article>`;
+  }
   function renderHome() {
-    const games = catalog.games || [];
-    const order = ['wolverine','gta6','fifa27'];
-    const featured = [...games].sort((a,b)=>(order.indexOf(a.id)<0?99:order.indexOf(a.id))-(order.indexOf(b.id)<0?99:order.indexOf(b.id)));
-    const slides = featured.map(g=>`<article class="feature-card"><button class="feature-cover" data-game="${esc(g.id)}">${cover(g,'feature-image')}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>${esc(g.title)}</h2><p>${esc(g.edition||'Стандартное издание')} · ${esc((g.tag||'PS5').replace('PlayStation 5','PS5'))}</p><div class="feature-bottom"><strong>${money(g.price)}</strong><button data-game="${esc(g.id)}">Подробнее <span>→</span></button></div></div></article>`);
-    const pop = [...games].sort((a,b)=>(a.id==='gta6'?0:a.id==='wolverine'?1:2)-(b.id==='gta6'?0:b.id==='wolverine'?1:2)).slice(0,2);
-    app.innerHTML = `<section class="glass-home">${topbar('',{home:true})}<h1>Время играть</h1><p class="home-sub">Игры, подписки и пополнение</p></section>${slides.length?`<section class="glass-carousel"><div class="car-track" id="carTrack">${slides.join('')}</div><div class="dots" id="carDots">${slides.map(()=>'<i class="dot"></i>').join('')}</div></section>`:''}<h2 class="sec-h">Разделы</h2>${sectionTiles()}${pop.length?`<div class="sec-row"><h2 class="sec-h">Популярное</h2><button class="rv-all" data-view="games">Все игры →</button></div><div class="games home-popular">${pop.map(gameCard).join('')}</div>`:''}${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Нужна помощь?</b><small>Связаться с менеджером</small></span><i>›</i></button>':''}${homeReviewsHtml()}`;
+    const games=catalog.games||[], deluxe=tierOf('deluxe');
+    const hasDeluxe=deluxe&&deluxe.prices&&deluxe.prices['12m']!=null&&periodOf('12m');
+    const byId=id=>games.find(g=>g.id===id);
+    const gameSlide=g=>{const attr=`data-game="${esc(g.id)}"`, title=g.id==='gta6'?'Grand Theft Auto VI':g.id==='fifa27'?'FIFA 27':g.title;return `<article class="feature-card"><button class="feature-cover" ${attr}><span class="banner-label"><small>PlayStation</small><b>${esc(title)}</b><em>${esc(g.edition||'Цифровое издание')}</em></span>${cover(g,'banner-art')}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>${esc(title)}</h2><p>${esc(g.edition||'Стандартное издание')} · ${esc((g.tag||'PS5').replace('PlayStation 5','PS5'))}</p><div class="feature-bottom"><strong>${money(g.price)}</strong><button ${attr}>Подробнее <span>→</span></button></div></div></article>`;};
+    const deluxeSlide=()=>`<article class="feature-card"><button class="feature-cover" data-tier="deluxe" data-preset-period="12m">${deluxeArt(true)}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>PS Plus Deluxe</h2><p>Подписка · 12 месяцев</p><div class="feature-bottom"><strong>${money(deluxe.prices['12m'])}</strong><button data-tier="deluxe" data-preset-period="12m">Подробнее <span>→</span></button></div></div></article>`;
+    const slides=['wolverine','gta6','deluxe','fifa27'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxeSlide()]:[]):byId(id)?[gameSlide(byId(id))]:[]);
+    const pop=['gta6','deluxe','fifa27'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxePopular(deluxe)]:[]):byId(id)?[gameCard(byId(id))]:[]);
+    app.innerHTML = `<section class="glass-home">${topbar('',{home:true})}<h1>Время играть</h1><p class="home-sub">Игры, подписки и пополнение</p></section>${slides.length?`<section class="glass-carousel"><div class="car-track" id="carTrack">${slides.join('')}</div><div class="dots" id="carDots">${slides.map((_,i)=>'<button class="dot" aria-label="Баннер '+(i+1)+'"></button>').join('')}</div></section>`:''}<h2 class="sec-h">Разделы</h2>${sectionTiles()}${pop.length?`<div class="sec-row"><h2 class="sec-h">Популярное</h2><button class="rv-all" data-view="games">Все игры →</button></div><div class="games home-popular">${pop.join('')}</div>`:''}${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Нужна помощь?</b><small>Связаться с менеджером</small></span><i>›</i></button>':''}${homeReviewsHtml()}`;
     if(slides.length) startCarousel();
   }
   function renderGames() {
@@ -1062,18 +1074,20 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
 
   function render() {
     const y = window.scrollY;
+    const popularLeft = state.view==='home' ? (app.querySelector('.home-popular')?.scrollLeft || 0) : 0;
     stopCarousel();
     ({ home: renderHome, fav: renderFav, cart: renderCart, checkout: renderCheckout, game: renderGame, wallet: renderWallet, games: renderGames, plans: renderPlans, history: renderHistory, reviews: renderReviews, about: renderAbout, profile: renderProfile, tier: renderTier }[state.view] || renderHome)();
     fixLogos();
+    if (state.view==='home' && popularLeft) { const track=app.querySelector('.home-popular'); if(track) track.scrollLeft=popularLeft; }
     document.body.classList.toggle('has-purchase', state.view==='game');
     window.scrollTo(0, y);
     updateTabs();
     if (tg && tg.BackButton) { (DETAIL.includes(state.view) || state.view === 'checkout' || ['games', 'plans', 'history', 'about', 'reviews'].includes(state.view)) ? tg.BackButton.show() : tg.BackButton.hide(); }
   }
 
-  function go(view, tierId) {
+  function go(view, tierId, presetPeriod) {
     if (DETAIL.includes(view) && !DETAIL.includes(state.view) && state.view !== 'checkout') state.ret = state.view;
-    state.view = view; state.tierId = tierId || null; state.periodId = null;
+    state.view = view; state.tierId = tierId || null; state.periodId = presetPeriod || null;
     if (['home', 'fav', 'cart', 'profile'].includes(view)) state.tab = view;
     document.getElementById('toast').classList.remove('show');
     document.getElementById('sheet').hidden = true;
@@ -1307,13 +1321,14 @@ h1,.sec-h,.tier-name,.line-name,.cta b,.avatar{letter-spacing:-.01em}
   });
 
   app.addEventListener('click', e => {
-    const el = e.target.closest('[data-existing],[data-quickadd],[data-tier],[data-period],[data-add],[data-fav],[data-back],[data-contact],[data-tab],[data-inc],[data-dec],[data-rm],[data-clear],[data-checkout],[data-ua],[data-send],[data-ckback],[data-cksave],[data-ckhow],[data-forget],[data-game],[data-wallet],[data-view],[data-menu],[data-wpre],[data-wua],[data-whow],[data-wsend],[data-rvstar],[data-rvsend]');
+    const el = e.target.closest('[data-existing],[data-popadd],[data-quickadd],[data-tier],[data-period],[data-add],[data-fav],[data-back],[data-contact],[data-tab],[data-inc],[data-dec],[data-rm],[data-clear],[data-checkout],[data-ua],[data-send],[data-ckback],[data-cksave],[data-ckhow],[data-forget],[data-game],[data-wallet],[data-view],[data-menu],[data-wpre],[data-wua],[data-whow],[data-wsend],[data-rvstar],[data-rvsend]');
     if (!el) return;
     const d = el.dataset;
     if ('menu' in d) { haptic(); openMenu(); }
     else if (d.tab) { haptic(); go(d.tab); }
+    else if (d.popadd==='deluxe' && priceOf({t:'deluxe',p:'12m'})!=null) addToCart('deluxe','12m');
     else if (d.quickadd) addToCart(d.quickadd, 'g');
-    else if (d.tier) { haptic(); go('tier', d.tier); }
+    else if (d.tier) { haptic(); go('tier', d.tier, d.presetPeriod); }
     else if (d.game) { haptic(); go('game', d.game); }
     else if (d.period) { haptic(); state.periodId = d.period; render(); }
     else if ('add' in d) addToCart(state.tierId, state.periodId);
