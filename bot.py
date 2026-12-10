@@ -530,15 +530,30 @@ async def cmd_start(message: Message) -> None:
     catalog = load_catalog()
     text = catalog["welcome_text"].replace("{shop_name}", html.escape(catalog["shop_name"]))
     markup = start_inline_keyboard()
-    photo = find_welcome_photo()
-
-    if photo and len(text) <= 1024:  # лимит Telegram на подпись к фото
-        await message.answer_photo(FSInputFile(photo), caption=text, reply_markup=markup)
-    elif photo:
-        await message.answer_photo(FSInputFile(photo))
-        await message.answer(text, reply_markup=markup)
+    animation = BASE_DIR / "welcome.mp4"
+    animation_sent = False
+    if animation.is_file():
+        try:
+            if len(text) <= 1024:
+                await message.answer_animation(FSInputFile(animation), caption=text, reply_markup=markup)
+            else:
+                await message.answer_animation(FSInputFile(animation))
+            animation_sent = True
+        except TelegramBadRequest as exc:
+            logging.warning("Не удалось отправить анимацию приветствия: %s", exc)
+    if animation_sent:
+        if len(text) > 1024:
+            await message.answer(text, reply_markup=markup)
     else:
-        await message.answer(text, reply_markup=markup)
+        # Если видео отсутствует или Telegram его отклонил, сохраняем старое приветствие.
+        photo = find_welcome_photo()
+        if photo and len(text) <= 1024:
+            await message.answer_photo(FSInputFile(photo), caption=text, reply_markup=markup)
+        elif photo:
+            await message.answer_photo(FSInputFile(photo))
+            await message.answer(text, reply_markup=markup)
+        else:
+            await message.answer(text, reply_markup=markup)
 
     # Кнопка «Открыть магазин» под полем ввода. Только из неё Mini App может передать
     # боту email и комментарий (метку ?kb=1 витрина использует, чтобы это понять).
