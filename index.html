@@ -506,6 +506,9 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 #app .detail-cover .detail-image{display:block;width:100%;height:auto;max-height:none;aspect-ratio:auto;object-fit:contain;padding:0;margin:0}
 #app .detail-cover .cover-fallback{aspect-ratio:1}
 /* Preserve the approved featured banner and subscription artwork. */
+/* Server-side order history: existing Glass palette. */
+.order-record{gap:9px;overflow-wrap:anywhere}.order-record .ord-h{align-items:center;gap:8px;flex-wrap:wrap}.order-date{font-size:11px;color:var(--muted)}.order-status{padding:5px 8px;border-radius:8px;background:#252d40;color:#bdc9e4;font-size:11px;line-height:1.2;white-space:nowrap}.order-status.payment{background:#393020;color:#f2d18a}.order-status.working{background:#23314b;color:#aac4ff}.order-status.done{background:#203a32;color:#9be2ce}.order-status.cancelled{background:#3c2933;color:#e49ca9}.profile-stats .completed-count{color:var(--green)}
+
 
 /* LUMO — marketing home only; catalog and detail artwork rules unchanged. */
 .marketing-home h1{font-size:clamp(21px,6.3vw,28px);margin-top:11px;letter-spacing:-.035em}
@@ -653,6 +656,27 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   }
 
   let cart = [], favs = [], orders = [];
+  let remoteOrders = null, historyError = '', historyRequest = null;
+  const isHistoryView = () => state.view==='profile'||state.view==='history';
+  async function refreshOrders() {
+    if (!isHistoryView() || !tg?.initData || historyRequest) return;
+    if(!catalog?.api) { if(!historyError){historyError='Сервер истории не настроен.'; render();} return; }
+    const previous=JSON.stringify([remoteOrders,historyError]);
+    const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),8000);
+    historyRequest=(async()=>{
+      try {
+        const r=await fetch(catalog.api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'my_orders',initData:tg.initData}),cache:'no-store',signal:controller.signal});
+        const j=await r.json();
+        if(r.status===401||r.status===403) remoteOrders=null;
+        if(!r.ok||!j.ok||!Array.isArray(j.orders)||!Number.isInteger(j.total)||!Number.isInteger(j.completed)) throw new Error('history');
+        remoteOrders=j; historyError='';
+      } catch(e) { historyError='Не удалось обновить историю. Откройте магазин заново или повторите попытку.'; }
+    })();
+    try { await historyRequest; } finally { clearTimeout(timeout); historyRequest=null; }
+    if(isHistoryView() && previous!==JSON.stringify([remoteOrders,historyError])) render();
+  }
+  const orderLabels={new:'Новая заявка',payment:'Ожидает оплаты',working:'В работе',done:'Выполнено',cancelled:'Отменено'};
+
   const MAX_LINES = 6, MAX_QTY = 9;
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -1156,18 +1180,19 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   }
 
   function histHtml() {
-    return orders.length
-      ? orders.map(o => `<div class="ord">
-          <div class="ord-h"><span>${esc(o.date)}</span><span>Отправлена боту</span></div>
-          ${o.items.map(i => `<div>${esc(i.title)}${i.period ? ' · ' + esc(i.period) : ''}${i.q > 1 ? ' × ' + i.q : ''}</div>`).join('')}
-          <div class="ord-t">${money(o.total)}</div>
-        </div>`).join('')
-      : '<p class="tiny">Заявок пока нет. После оформления они появятся здесь.</p>';
+    if (!tg?.initData) return '<p class="tiny">Откройте магазин через Telegram, чтобы увидеть свои заказы.</p>';
+    const retry=historyError?`<p class="tiny">${esc(historyError)}</p><button class="link" data-refresh-orders>Обновить историю ↻</button>`:'';
+    if (!remoteOrders) return retry||'<p class="tiny">Загружаем историю заказов…</p>';
+    const list=state.view==='profile'?remoteOrders.orders.slice(0,5):remoteOrders.orders;
+    return retry+(list.length?list.map(o=>{
+      const status=Object.prototype.hasOwnProperty.call(orderLabels,o.status)?o.status:'new';
+      return `<div class="ord order-record"><div class="ord-h"><span>Заказ №${esc(o.order_id)}</span><span class="order-status ${status}">${orderLabels[status]}</span></div><small class="order-date">${esc(o.date)}${o.legacy?' · дата выполнения':' · МСК'}</small>${o.legacy?'<p class="tiny">Ранее выполненный заказ. Состав и сумма не сохранились.</p>':(o.items||[]).map(i=>`<div>${esc(i)}</div>`).join('')}${o.total==null?'':`<div class="ord-t">${esc(o.total)}</div>`}</div>`;
+    }).join(''):'<p class="tiny">Заявок пока нет. После оформления они появятся здесь.</p>')+(state.view==='profile'&&remoteOrders.orders.length>5?'<button class="link" data-view="history">Все заказы →</button>':'');
   }
 
   function renderHistory() {
     app.innerHTML = `<section class="hero hero-mini">${topbar('История заявок')}<h1>История заявок</h1></section>
-      <main class="page">${histHtml()}<p class="tiny">История хранится на этом устройстве. Статус оплаты и выдачи подтверждает менеджер в чате.</p></main>`;
+      <main class="page">${histHtml()}<p class="tiny">История хранится на сервере. Статус обновляется после действий менеджера.</p></main>`;
   }
 
   function renderAbout() {
@@ -1183,21 +1208,21 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     const name = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : 'Гость';
     const sub = u && u.id ? 'ID: ' + u.id : 'Telegram';
     const photo = u && u.photo_url ? `<img src="${esc(u.photo_url)}" alt="" onerror="this.remove()">` : '';
-    const nf = favs.length, nc = cartCount(), no = orders.length;
+    const nf = favs.length, nc = cartCount(), no = remoteOrders?.total ?? "—";
     const row = (attr, icon, label, right) => `<button class="mrow" ${attr}>${ICON[icon]}${label}<span>${right || ''}</span><i>›</i></button>`;
     app.innerHTML = `
       <section class="hero hero-profile">
         ${topbar('Профиль',{noBack:true})}<div class="prof-row"><div class="avatar-lg">${photo}${esc(name.charAt(0).toUpperCase())}</div>
           <div><div class="me-name">${esc(name)}</div><div class="me-sub">${esc(sub)}</div></div>
           <button class="circ stroke" data-menu aria-label="Меню">${ICON.gear}</button></div>
-        <div class="profile-stats"><span><b>${no}</b>Заявки</span><span><b>—</b>Выполнено</span><span><b>${nf}</b>Избранное</span></div><div class="wcard"><div><small>Пополнение кошелька PSN</small><b>1 ₴ = ${esc(rateStr(WCFG().rate))} ${esc(catalog.currency)}</b></div><span class="bn-go" data-wallet>Пополнить →</span></div>
+        <div class="profile-stats"><span><b>${no}</b>Заявки</span><span><b class="completed-count">${remoteOrders?.completed ?? "—"}</b>Выполнено</span><span><b>${nf}</b>Избранное</span></div><div class="wcard"><div><small>Пополнение кошелька PSN</small><b>1 ₴ = ${esc(rateStr(WCFG().rate))} ${esc(catalog.currency)}</b></div><span class="bn-go" data-wallet>Пополнить →</span></div>
       </section>
       <main class="page"><h3>Мои заявки</h3>${histHtml()}
         <div class="menu">
           ${row('data-tab="fav"', 'heart', 'Избранное', nf ? nf + ' ' + plural(nf, 'товар', 'товара', 'товаров') : '')}
           ${row('data-tab="cart"', 'cart', 'Корзина', nc ? nc + ' ' + plural(nc, 'товар', 'товара', 'товаров') : '')}
           ${store.get('ps_email', '') ? row('data-forget', 'info', 'Аккаунт PSN', esc(store.get('ps_email', '')) + ' · убрать') : ''}
-          ${row('data-view="history"', 'clock', 'История заявок', no ? String(no) : '')}
+          ${row('data-view="history"', 'clock', 'История заявок', remoteOrders ? String(no) : '')}
           ${catalog.contact ? row('data-contact', 'help', 'Поддержка', '@' + esc(catalog.contact)) : ''}
           ${row('data-view="reviews"', 'info', 'Отзывы покупателей', '')}${row('data-view="about"', 'info', 'О магазине', '')}
         </div>
@@ -1279,6 +1304,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     render();
     window.scrollTo(0, 0);
     if (view==='home'||view==='reviews') refreshReviews();
+    if (isHistoryView()) refreshOrders();
   }
 
 
@@ -1506,6 +1532,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   });
 
   app.addEventListener('click', e => {
+    if (e.target.closest('[data-refresh-orders]')) { refreshOrders(); return; }
     const el = e.target.closest('[data-existing],[data-popadd],[data-quickadd],[data-tier],[data-period],[data-edition],[data-add],[data-fav],[data-back],[data-contact],[data-tab],[data-inc],[data-dec],[data-rm],[data-clear],[data-checkout],[data-ua],[data-send],[data-ckback],[data-cksave],[data-ckhow],[data-forget],[data-game],[data-wallet],[data-view],[data-menu],[data-wpre],[data-wua],[data-whow],[data-wsend],[data-rvstar],[data-rvsend]');
     if (!el) return;
     const d = el.dataset;
@@ -1595,7 +1622,8 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
       if (new URLSearchParams(location.search).get('review')==='1') state.view='reviews';
       render();
       refreshReviews();
-      document.addEventListener('visibilitychange',()=>{if(!document.hidden) refreshReviews();});
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden) { refreshReviews(); refreshOrders(); }});
+      setInterval(()=>{if(!document.hidden && isHistoryView()) refreshOrders();},20000);
     } catch (e) {
       app.innerHTML = '<div class="err">Не удалось загрузить каталог.<br>Попробуйте открыть магазин ещё раз.</div>';
     }

@@ -219,9 +219,8 @@ def next_order_number() -> int:
 async def send_admin_order(bot: Bot, user: User, source: str, lines: list[str], total: str) -> None:
     """Шлём администратору заявку (одна или несколько позиций) с номером, временем и кнопкой."""
     if not ADMIN_ID:
-        return
-    number = next_order_number()
-    now = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M")
+        raise RuntimeError("ADMIN_ID is not configured")
+    number, now = save_new_order(user.id, lines, total)
     name = html.escape(user.full_name)
     username = f"@{user.username}" if user.username else "нет username"
     text = (
@@ -234,18 +233,12 @@ async def send_admin_order(bot: Bot, user: User, source: str, lines: list[str], 
         f"ID: <code>{user.id}</code>"
     )
     link = f"https://t.me/{user.username}" if user.username else f"tg://user?id={user.id}"
-    markup = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="Написать клиенту", url=link)],
-                         [InlineKeyboardButton(text="✅ Заказ выполнен", callback_data=f"order_done:{number}:{user.id}")]]
-    )
+    markup = order_markup(number, user.id, 'new', link)
     try:
-        try:
-            await bot.send_message(ADMIN_ID, text, reply_markup=markup)
-        except TelegramBadRequest:
-            # Кнопку Telegram может не принять (скрытый профиль): шлём без неё
-            await bot.send_message(ADMIN_ID, text)
+        await bot.send_message(ADMIN_ID, text + "\n\nСтатус: Новая заявка", reply_markup=markup)
     except TelegramBadRequest:
-        logging.exception("Не удалось отправить заявку администратору (нажмите Start у бота)")
+        # Сохраняем кнопки статусов, даже если Telegram отклонил ссылку на клиента.
+        await bot.send_message(ADMIN_ID, text + "\n\nСтатус: Новая заявка", reply_markup=order_markup(number, user.id, 'new'))
 
 
 async def notify_admin(
@@ -592,11 +585,116 @@ def review_db():
             status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected'))
         );
         CREATE INDEX IF NOT EXISTS reviews_user_time ON reviews(user_id, created);
+        CREATE TABLE IF NOT EXISTS shop_orders (
+            order_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL,
+            created INTEGER NOT NULL, date TEXT NOT NULL, items TEXT NOT NULL,
+            total TEXT NOT NULL, status TEXT NOT NULL
+                CHECK(status IN ('new','payment','working','done','cancelled')),
+            updated INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS shop_orders_user ON shop_orders(user_id, order_id);
         CREATE TABLE IF NOT EXISTS completed_orders (
             order_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, completed INTEGER NOT NULL
         );
     """)
     return db
+
+
+ORDER_STATUS = {'new': 'Новая заявка', 'payment': 'Ожидает оплаты',
+                'working': 'В работе', 'done': 'Выполнено', 'cancelled': 'Отменено'}
+
+
+def save_new_order(uid: int, lines: list[str], total: str):
+    # В историю попадают только товары и итог, без email и комментариев.
+    items = [html.unescape(re.sub(r'<[^>]*>', '', line)).removeprefix('• ').removeprefix('Товар: ')
+             for line in lines if line.startswith(('• ', 'Товар: '))]
+    stamp = int(time.time())
+    date = datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M')
+    with closing(review_db()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        maximum = db.execute('SELECT MAX(n) FROM (SELECT MAX(order_id) n FROM shop_orders UNION ALL SELECT MAX(order_id) n FROM completed_orders)').fetchone()[0] or 0
+        number = max(next_order_number(), maximum + 1)
+        # Keep the legacy counter in sync for rollback to the previous bot.
+        ORDER_COUNTER_FILE.write_text(str(number))
+        db.execute('INSERT INTO shop_orders VALUES (?,?,?,?,?,?,?,?)',
+                   (number, uid, stamp, date, json.dumps(items, ensure_ascii=False), total, 'new', stamp))
+    return number, date
+
+
+def order_markup(number, uid, status, link=None):
+    rows = [[InlineKeyboardButton(text='Написать клиенту', url=link)]] if link else []
+    if status not in ('done', 'cancelled'):
+        rows.extend([[InlineKeyboardButton(text=ORDER_STATUS[s], callback_data=f'order_status:{number}:{uid}:{s}')]
+                     for s in ('payment', 'working') if s != status])
+        rows.append([InlineKeyboardButton(text='✅ Заказ выполнен', callback_data=f'order_done:{number}:{uid}')])
+        rows.append([InlineKeyboardButton(text='❌ Отменить заказ', callback_data=f'order_status:{number}:{uid}:cancelled')])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+def change_order_status(number, uid, status, allow_legacy=False):
+    if status not in ORDER_STATUS or status == 'new':
+        return False
+    with closing(review_db()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT user_id,status FROM shop_orders WHERE order_id=?', (number,)).fetchone()
+        if row:
+            if row['user_id'] != uid or row['status'] in ('done','cancelled') or row['status'] == status:
+                return False
+            db.execute('UPDATE shop_orders SET status=?,updated=? WHERE order_id=? AND user_id=?',
+                       (status,int(time.time()),number,uid))
+        elif not (allow_legacy and status == 'done'):
+            return False
+        if status == 'done':
+            inserted = db.execute('INSERT OR IGNORE INTO completed_orders VALUES (?,?,?)',
+                                  (number,uid,int(time.time()))).rowcount
+            if not inserted and not row:
+                return False
+        return True
+
+
+def customer_orders(uid):
+    # Старые выполненные заказы учитываем один раз, даже без состава и суммы.
+    with closing(review_db()) as db:
+        db.execute('BEGIN')
+        records = db.execute('SELECT order_id,date,items,total,status FROM shop_orders WHERE user_id=? ORDER BY order_id DESC', (uid,)).fetchall()
+        legacy = db.execute('SELECT c.order_id,c.completed FROM completed_orders c WHERE c.user_id=? AND NOT EXISTS (SELECT 1 FROM shop_orders o WHERE o.order_id=c.order_id) ORDER BY c.order_id DESC', (uid,)).fetchall()
+        result = [dict(r, items=json.loads(r['items'])) for r in records]
+        result.extend(dict(order_id=r['order_id'], date=datetime.fromtimestamp(r['completed'], ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M'), items=[], total=None, status='done', legacy=True) for r in legacy)
+    result.sort(key=lambda r:r['order_id'], reverse=True)
+    return {'total':len(result), 'completed':sum(r['status']=='done' for r in result), 'orders':result}
+
+
+async def update_admin_order_message(callback, number, uid, status):
+    try:
+        markup = callback.message.reply_markup
+        link = next((b.url for row in markup.inline_keyboard for b in row if b.url), None) if markup else None
+        text = callback.message.html_text
+        for label in ORDER_STATUS.values():
+            suffix = '\n\nСтатус: ' + label
+            if text.endswith(suffix):
+                text = text[:-len(suffix)]
+                break
+        await callback.message.edit_text(text + '\n\nСтатус: ' + ORDER_STATUS[status], reply_markup=order_markup(number,uid,status,link))
+    except Exception:
+        logging.warning('Не удалось обновить сообщение заказа', exc_info=True)
+
+
+@dp.callback_query(F.data.startswith('order_status:'))
+async def cb_order_status(callback: CallbackQuery) -> None:
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer('Нет доступа.', show_alert=True)
+        return
+    parts = (callback.data or '').split(':')
+    if len(parts)!=4 or not all(v.isdigit() for v in parts[1:3]) or parts[3] not in ('payment','working','cancelled'):
+        await callback.answer('Некорректная заявка.', show_alert=True)
+        return
+    number,uid = map(int,parts[1:3])
+    status = parts[3]
+    if not change_order_status(number,uid,status):
+        await callback.answer('Статус уже установлен или заказ закрыт.', show_alert=True)
+        return
+    await callback.answer(ORDER_STATUS[status])
+    await update_admin_order_message(callback,number,uid,status)
 
 
 def published_reviews():
@@ -686,10 +784,8 @@ async def cb_order_done(callback: CallbackQuery) -> None:
         await callback.answer('Некорректная заявка.', show_alert=True)
         return
     number, uid = map(int, parts[1:])
-    with closing(review_db()) as db, db:
-        inserted = db.execute('INSERT OR IGNORE INTO completed_orders VALUES (?,?,?)', (number, uid, int(time.time()))).rowcount
-    if not inserted:
-        await callback.answer('Заказ уже отмечен выполненным.')
+    if not change_order_status(number, uid, 'done', allow_legacy=True):
+        await callback.answer('Заказ уже закрыт или не найден.')
         return
     markup = None
     if WEBAPP_URL:
@@ -701,15 +797,11 @@ async def cb_order_done(callback: CallbackQuery) -> None:
     try:
         await callback.bot.send_message(uid, f'✅ Заказ №{number} выполнен! Спасибо, что выбрали LUMO. Будем рады вашему отзыву о покупке.', reply_markup=markup)
     except Exception:
-        with closing(review_db()) as db, db:
-            db.execute('DELETE FROM completed_orders WHERE order_id=? AND user_id=?', (number,uid))
-        await callback.answer('Не удалось отправить сообщение клиенту. Попробуйте ещё раз.', show_alert=True)
-        return
-    await callback.answer('Заказ выполнен. Клиенту отправлено приглашение оставить отзыв.')
-    try:
-        await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[b for b in row if not (b.callback_data or '').startswith('order_done:')] for row in callback.message.reply_markup.inline_keyboard if any(not (b.callback_data or '').startswith('order_done:') for b in row)]))
-    except Exception:
-        logging.warning('Не удалось обновить кнопки заказа', exc_info=True)
+        logging.warning('Заказ выполнен, но приглашение не доставлено', exc_info=True)
+        await callback.answer('Заказ выполнен. Не удалось отправить приглашение клиенту.', show_alert=True)
+    else:
+        await callback.answer('Заказ выполнен. Клиенту отправлено приглашение оставить отзыв.')
+    await update_admin_order_message(callback,number,uid,'done')
 
 
 @dp.callback_query(F.data == "open_catalog")
@@ -890,10 +982,11 @@ def validate_init_data(init_data: str, max_age: int = 86400) -> dict | None:
         calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calc, received):
             return None
-        if time.time() - int(pairs.get("auth_date", "0")) > max_age:
+        age = time.time() - int(pairs.get("auth_date", "0"))
+        if not -60 <= age <= max_age:
             return None
         user = json.loads(pairs.get("user", ""))
-        return user if isinstance(user, dict) and isinstance(user.get("id"), int) else None
+        return user if isinstance(user, dict) and type(user.get("id")) is int and user["id"] > 0 else None
     except (ValueError, TypeError):
         return None
 
@@ -930,7 +1023,8 @@ async def api_order(request: web.Request) -> web.Response:
         if isinstance(body, dict) and body.get('action') == 'published_reviews':
             return web.json_response({'ok': True, 'reviews': published_reviews()}, headers={**headers, 'Cache-Control': 'no-store'})
         init_data, payload = body.get("initData"), body.get("payload")
-        if not isinstance(init_data, str) or not isinstance(payload, dict):
+        history_request = body.get('action') == 'my_orders'
+        if not isinstance(init_data, str) or (not history_request and not isinstance(payload, dict)):
             raise ValueError
     except (ValueError, AttributeError):
         return web.json_response({"ok": False, "error": "Некорректный запрос"}, status=400, headers=headers)
@@ -940,6 +1034,12 @@ async def api_order(request: web.Request) -> web.Response:
             {"ok": False, "error": "Не удалось подтвердить Telegram. Откройте магазин заново."},
             status=401, headers=headers,
         )
+    if history_request:
+        try:
+            return web.json_response({'ok': True, **customer_orders(user_data['id'])}, headers={**headers, 'Cache-Control': 'no-store'})
+        except Exception:
+            logging.exception('Не удалось загрузить историю заказов')
+            return web.json_response({'ok': False, 'error': 'История временно недоступна'}, status=500, headers={**headers, 'Cache-Control': 'no-store'})
     bot: Bot = request.app["bot"]
     user = User(
         id=user_data["id"],
