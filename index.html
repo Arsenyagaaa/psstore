@@ -1403,9 +1403,9 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   function homeReviewsHtml() {
     const list = (catalog.reviews || []).slice(-6).reverse();
     const cards = list.length
-      ? list.map(r => `<div class="rvc">${starsHtml(r.rating)}${r.name ? `<b>${esc(r.name)}</b>` : ''}${r.text ? `<p>${esc(r.text)}</p>` : ''}${r.date ? `<small>${esc(r.date)}</small>` : ''}${r.source==='archive'?'<small>Из переписки · добавлено магазином</small>':''}</div>`).join('')
+      ? list.map(r => `<div class="rvc">${starsHtml(r.rating)}${r.name ? `<b>${esc(r.name)}</b>` : ''}${r.text ? `<p>${esc(r.text)}</p>` : ''}${r.date ? `<small>${esc(r.date)}</small>` : ''}</div>`).join('')
       : '<div class="rvc" style="flex-basis:100%"><b>Отзывов пока нет</b><p>Станьте первым: оставьте отзыв о покупке.</p></div>';
-    return `<div class="sec-row"><h2 class="sec-h">Отзывы</h2><button class="rv-all" data-view="reviews">Все · Оставить →</button></div><div class="rvh">${cards}</div>`;
+    return `<div class="sec-row"><h2 class="sec-h">Отзывы</h2><button class="rv-all" data-view="reviews">Все · Оставить →</button></div>${list.some(r=>r.source==='archive')?'<p class="tiny" style="margin:6px 14px 0">Отзывы из магазина и переписок с покупателями</p>':''}<div class="rvh">${cards}</div>`;
   }
 
   function renderReviews() {
@@ -1420,10 +1420,9 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
         ${starsHtml(r.rating)}
         ${r.name ? `<b>${esc(r.name)}${r.date ? ` <small>· ${esc(r.date)}</small>` : ''}</b>` : ''}
         ${r.text ? `<p>${esc(r.text)}</p>` : ''}
-        ${r.source==='archive'?'<small>Из переписки · добавлено магазином</small>':''}
         ${r.image ? `<img src="${esc(r.image)}" alt="Отзыв" loading="lazy">` : ''}
       </div>`).join('') : '<div class="rev"><p>Отзывов пока нет.</p></div>';
-    return `<div class="sec">Отзывы</div>${body}`;
+    return `<div class="sec">Отзывы</div>${list.some(r=>r.source==='archive')?'<p class="tiny">Отзывы из магазина и переписок с покупателями</p>':''}${body}`;
   }
 
   function reviewFormHtml() {
