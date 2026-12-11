@@ -148,7 +148,7 @@
     },
     {
       "id": "gta6",
-      "title": "GTA 6",
+      "title": "GTA 6 — Ultimate Edition",
       "price": 11490,
       "cover": "webapp/img/gta6.jpg",
       "color": "#ff5aa8",
@@ -170,7 +170,8 @@
         "Главная новинка этой осени: вышла 19 ноября 2026",
         "Только для PS5, версии для PS4 нет"
       ],
-      "images": []
+      "images": [],
+      "group_title": "GTA 6"
     },
     {
       "id": "wolverine",
@@ -196,6 +197,181 @@
         "Игра для PlayStation 5"
       ],
       "images": []
+    },
+    {
+      "id": "ufc6",
+      "title": "EA SPORTS UFC 6",
+      "price": 6990,
+      "cover": "https://image.api.playstation.com/vulcan/ap/rnd/202604/2216/83baec5746075ec3e379c096dfe68111095c91cb7139a633.png",
+      "color": "#d7a36c",
+      "color2": "#33221f",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Оформите заявку: менеджер подтвердит детали, оплату и срок выдачи.",
+      "edition": "Стандартное издание",
+      "chips": [
+        "Стандартное издание",
+        "Только PS5",
+        "Вышла 19 июня 2026",
+        "EA SPORTS"
+      ],
+      "lead": "Выйдите в октагон в EA SPORTS UFC 6. Выберите любимого бойца, развивайте собственный стиль и соревнуйтесь в поединках смешанных единоборств.",
+      "points": [
+        "Бойцы UFC с индивидуальными стилями",
+        "Сражения в октагоне и развитие бойца",
+        "Локальные и сетевые поединки",
+        "Для сетевой игры требуется PS Plus"
+      ],
+      "images": []
+    },
+    {
+      "id": "gs6",
+      "title": "GTA 6 — Standard Edition",
+      "price": 9490,
+      "cover": "webapp/img/gta6.jpg",
+      "color": "#ff5aa8",
+      "color2": "#2a0a4a",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Оформите заявку: менеджер подтвердит детали, оплату и срок выдачи.",
+      "edition": "Standard Edition",
+      "chips": [
+        "Standard Edition",
+        "Только PS5",
+        "Вышла 19 ноября 2026",
+        "Rockstar Games"
+      ],
+      "lead": "Grand Theft Auto VI — новая часть легендарной серии от Rockstar Games. Действие снова возвращает в Vice City: солнечные пляжи, неоновые улицы и огромный открытый мир штата Леонида.",
+      "points": [
+        "Две главные роли: Люсия и Джейсон",
+        "Огромный открытый мир с Vice City в центре",
+        "Главная новинка этой осени: вышла 19 ноября 2026",
+        "Только для PS5, версии для PS4 нет"
+      ],
+      "images": [],
+      "edition_of": "gta6"
+    },
+    {
+      "id": "mw4",
+      "title": "Call of Duty: Modern Warfare 4",
+      "price": 8990,
+      "cover": "https://image.api.playstation.com/vulcan/ap/rnd/202605/1419/63142285b9e04bc0ef3f6af46b665ecea4e47bfa311eb217.jpg",
+      "color": "#7e99b6",
+      "color2": "#17293b",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Оформите заявку: менеджер подтвердит детали, оплату и срок выдачи.",
+      "edition": "Standard Edition",
+      "chips": [
+        "Standard Edition",
+        "PS5",
+        "Activision"
+      ],
+      "lead": "Тактический экшен от первого лица с сюжетной кампанией и сетевыми боями.",
+      "points": [
+        "Сюжетная кампания",
+        "Многопользовательские режимы",
+        "Игра для PS5"
+      ],
+      "images": []
+    },
+    {
+      "id": "bf6",
+      "title": "Battlefield 6",
+      "price": 6490,
+      "cover": "https://image.api.playstation.com/vulcan/ap/rnd/202507/2514/054ff23fde43c010f63ed99eb1fca6957c26d2b136a9294d.jpg",
+      "color": "#ef985f",
+      "color2": "#372820",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Оформите заявку: менеджер подтвердит детали, оплату и срок выдачи.",
+      "edition": "Standard Edition",
+      "chips": [
+        "Standard Edition",
+        "PS5",
+        "Electronic Arts"
+      ],
+      "lead": "Масштабные сражения с техникой, командной тактикой и разрушаемым окружением.",
+      "points": [
+        "Командные сражения",
+        "Боевая техника и пехота",
+        "Игра для PS5"
+      ],
+      "images": []
+    },
+    {
+      "id": "nhl27",
+      "title": "NHL 27",
+      "price": 6990,
+      "cover": "https://image.api.playstation.com/vulcan/ap/rnd/202608/1018/28d738435f9fe1337a1825034018782ef6bf2df833458103.jpg",
+      "color": "#9dc4e7",
+      "color2": "#182d4a",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Оформите заявку: менеджер подтвердит детали, оплату и срок выдачи.",
+      "edition": "Standard Edition",
+      "chips": [
+        "Standard Edition",
+        "PS5",
+        "EA SPORTS"
+      ],
+      "lead": "Хоккейный симулятор: выбирайте любимую команду и соревнуйтесь на льду.",
+      "points": [
+        "Хоккейные матчи",
+        "Локальные и сетевые режимы",
+        "Игра для PS5"
+      ],
+      "images": []
+    },
+    {
+      "id": "nba2k27",
+      "title": "NBA 2K27",
+      "price": 9490,
+      "cover": "https://image.api.playstation.com/vulcan/ap/rnd/202606/2913/e306a983b0540fafe2421b92f7a1cbc77415416b1fffd8cc.jpg",
+      "color": "#df9b68",
+      "color2": "#39251d",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Оформите заявку: менеджер подтвердит детали, оплату и срок выдачи.",
+      "edition": "Standard Edition",
+      "chips": [
+        "Standard Edition",
+        "PS5",
+        "2K"
+      ],
+      "lead": "Баскетбольный симулятор с матчами NBA, развитием игрока и командными режимами.",
+      "points": [
+        "Баскетбольные матчи",
+        "Режимы MyCAREER и MyTEAM",
+        "Игра для PS5"
+      ],
+      "images": []
+    },
+    {
+      "id": "forza6",
+      "title": "Forza Horizon 6 (предзаказ)",
+      "price": 5990,
+      "cover": "https://image.api.playstation.com/vulcan/ap/rnd/202611/0700/f14c8049ddd9a70cb2193f5093244133970fd3c24cd83524.jpg",
+      "color": "#e39bb9",
+      "color2": "#362440",
+      "art": "sunset",
+      "tag": "PlayStation 5",
+      "desc": "Предзаказ PS5. Релиз заявлен на 26 января 2027 года. Менеджер согласует условия и срок выдачи.",
+      "edition": "Standard Edition",
+      "chips": [
+        "Standard Edition",
+        "PS5",
+        "Microsoft"
+      ],
+      "lead": "Автомобильный фестиваль Horizon в Японии: открытый мир, гонки и коллекция автомобилей.",
+      "points": [
+        "Открытый мир Японии",
+        "Гонки и коллекция автомобилей",
+        "Релиз PS5: 26 января 2027 года"
+      ],
+      "images": [],
+      "group_title": "Forza Horizon 6",
+      "availability": "Предзаказ · 26 января 2027"
     }
   ],
   "uah_rate": 3.5,
@@ -229,8 +405,8 @@
       "rating": 5
     },
     {
-        "name": "tatarrin",
-      "date": "09.12.2026",
+      "name": "tatarrin",
+      "date": "07.12.2026",
       "text": "Купил Росомаху, сделали в тчении 10 минут, игрушка крутая!",
       "rating": 5
     }

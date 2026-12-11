@@ -485,6 +485,15 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 .sheet-box{background:rgba(26,23,68,.83);-webkit-backdrop-filter:blur(20px) saturate(150%);backdrop-filter:blur(20px) saturate(150%);}
 #toast{background:rgba(34,40,73,.83);-webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.tabbar{background:#252d3def!important}.purchase-bar{background:#141827f5}.sheet-box{background:#1a1744}#toast{background:#222849}}
+
+/* Edition selector — LUMO Glass Balanced; only game detail additions. */
+.edition-picker{display:grid;gap:10px;margin:14px 0 16px}.edition-picker h3{margin:0 0 2px;font-size:15px;color:var(--text)}
+.edition-option{width:100%;display:flex;align-items:center;gap:12px;padding:15px 12px;text-align:left;border:1px solid var(--edge);border-radius:18px;background:rgba(20,24,39,.76);color:var(--text);min-width:0;cursor:pointer;transition:border-color .15s,background .15s;box-shadow:inset 0 1px 0 #ffffff0a}
+.edition-option.selected{border-color:var(--yellow);background:linear-gradient(135deg,#f2d18a16,#141827b8);box-shadow:inset 0 1px 0 #f2d18a1c}
+.edition-radio{flex:0 0 26px;height:26px;display:grid;place-items:center;border-radius:50%;border:2px solid #929bb5;color:#17130d;font-size:16px;font-weight:800}.selected .edition-radio{background:var(--yellow);border-color:var(--yellow)}
+.edition-info{flex:1;min-width:0;display:grid;gap:5px}.edition-info b{font-size:14px;font-weight:700;overflow-wrap:anywhere}.edition-info small{font-size:12px;color:var(--muted)}.edition-option strong{font-size:15px;white-space:nowrap}.edition-option.selected strong{color:var(--yellow)}.edition-option:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+.edition-availability{color:var(--yellow);font-size:13px;margin:10px 0 14px}.glass-game .small-buy{white-space:normal}.cover-fallback{overflow:hidden;display:grid;place-items:center}.cover-fallback svg{width:100%;height:100%}
+@media(max-width:350px){.edition-option{gap:8px;padding:12px 9px}.edition-option strong{font-size:13px}.edition-info b{font-size:13px}.edition-radio{flex-basis:22px;height:22px}}
 </style> 
 
 <style id="lumo-intro-css">
@@ -721,6 +730,14 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   const tierOf = id => catalog.tiers.find(t => t.id === id);
   const gameOf = id => (catalog.games || []).find(g => g.id === id);
   const itemOf = id => tierOf(id) || gameOf(id);
+  // SKU IDs remain distinct for server-side price lookup. Group only the storefront.
+  const visibleGames = () => (catalog.games || []).filter(g => !g.edition_of);
+  const gameTitle = g => g.group_title || g.title;
+  const gameEditions = g => [g, ...(catalog.games || []).filter(x => x.edition_of === g.id)].sort((a,b)=>a.price-b.price);
+  const gameMin = g => gameEditions(g)[0].price;
+  const gamePriceLabel = g => (gameEditions(g).length>1?'от ':'') + money(gameMin(g));
+  const gameSubtitle = g => g.availability || (gameEditions(g).length>1?'Выбор издания':g.edition||'Цифровое издание');
+  const selectedGame = g => gameEditions(g).find(x=>x.id===state.periodId) || gameEditions(g)[0];
   const periodOf = id => catalog.periods.find(p => p.id === id);
   const priceOf = i => {
     const g = gameOf(i.t);
@@ -838,10 +855,19 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     const tile = (attr,c,b,icon,title,sub) => `<button class="glass-tile" ${attr} style="--accent:${c};--surface:${b}"><div class="tile-top">${glassIcon(icon)}<span>↗</span></div><b>${title}</b><small>${sub}</small></button>`;
     return `<div class="glass-tiles">${(catalog.games||[]).length?tile('data-view="games"','#91aaff','#19243e','games','Игры','Найди свою игру'):''}${tile('data-tier="'+esc((catalog.tiers.find(t=>t.id==='extra')||catalog.tiers.find(t=>t.id!=='eaplay')).id)+'"','#f2d18a','#29251f','plus','PS Plus','Больше возможностей')}${tile('data-wallet','#7dd5bb','#162b2a','wallet','Пополнение','Твой баланс PSN')}${catalog.tiers.some(t=>t.id==='eaplay')?tile('data-tier="eaplay"','#e49ca9','#2d202c','ea','EA Play','Играй больше'):''}</div>`;
   }
-  const cover = (g,cls='') => g.cover ? `<img class="${cls}" src="${esc(g.cover)}" alt="${esc(g.title)}" loading="lazy">` : `<div class="${cls} cover-fallback">${gameArt(g)}</div>`;
+  const cover = (g,cls='') => g.cover ? `<img class="${cls}" src="${esc(g.cover)}" alt="${esc(gameTitle(g))}" data-cover-game="${esc(g.id)}" loading="lazy">` : `<div class="${cls} cover-fallback">${gameArt(g)}</div>`;
+  app.addEventListener('error', e => {
+    const img=e.target;
+    if(!img.matches?.('img[data-cover-game]')) return;
+    const g=gameOf(img.dataset.coverGame); if(!g) return;
+    const fallback=document.createElement('div'); fallback.className=img.className+' cover-fallback';
+    fallback.innerHTML=gameArt(g); fallback.setAttribute('role','img'); fallback.setAttribute('aria-label',gameTitle(g));
+    img.replaceWith(fallback);
+  },true);
   function gameCard(g) {
-    const inCart = cart.some(i=>i.t===g.id);
-    return `<article class="glass-game"><button class="game-poster" data-game="${esc(g.id)}">${cover(g,'poster-img')}<span class="platform">${esc(g.tag||'PlayStation')}</span></button>${favBtn(g.id)}<div class="game-copy"><button class="game-name" data-game="${esc(g.id)}">${esc(g.title)}</button><small>${esc(g.edition||'Цифровое издание')}</small><b class="gold-price">${money(g.price)}</b><button class="small-buy ${inCart?'added':''}" ${inCart?'data-tab="cart"':`data-quickadd="${esc(g.id)}"`}>${inCart?'✓ В корзине':'В корзину'}</button></div></article>`;
+    const multi = gameEditions(g).length>1;
+    const inCart = !multi && cart.some(i=>i.t===g.id);
+    return `<article class="glass-game"><button class="game-poster" data-game="${esc(g.id)}">${cover(g,'poster-img')}<span class="platform">${esc(g.tag||'PlayStation')}</span></button>${favBtn(g.id)}<div class="game-copy"><button class="game-name" data-game="${esc(g.id)}">${esc(gameTitle(g))}</button><small>${esc(gameSubtitle(g))}</small><b class="gold-price">${gamePriceLabel(g)}</b><button class="small-buy ${inCart?'added':''}" ${multi?`data-game="${esc(g.id)}"`:inCart?'data-tab="cart"':`data-quickadd="${esc(g.id)}"`}>${multi?'Выбрать издание':inCart?'✓ В корзине':g.availability?'Предзаказ':'В корзину'}</button></div></article>`;
   }
 
   /* ---------- carousel ---------- */
@@ -890,10 +916,10 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     out.push(banner({ attr: 'data-wallet', a: '#1fa06b', b: '#0a3a28', icon: `<span class="bn-ic">${walletGold()}</span>`, title: 'Пополнение кошелька', sub: esc('1 ₴ = ' + rateStr(WCFG().rate) + ' ' + catalog.currency), btn: 'Пополнить' }));
     const ea = catalog.tiers.find(t => t.id === 'eaplay');
     if (ea) out.push(banner({ attr: 'data-tier="eaplay"', a: '#e0584f', b: '#4a1218', icon: '<span class="bn-ic"><span class="ea-ic">EA</span></span>', title: 'EA Play', sub: esc(ea.short), btn: 'Выбрать' }));
-    (catalog.games || []).forEach(g => out.push(banner({
+    visibleGames().forEach(g => out.push(banner({
       attr: `data-game="${esc(g.id)}"`, a: esc(g.color), b: esc(g.color2),
       icon: `<span class="bn-ic art">${gameArt(g)}${g.cover ? `<img src="${esc(g.cover)}" alt="" onerror="this.remove()">` : ''}</span>`,
-      title: esc(g.title), sub: money(g.price), btn: 'Купить'
+      title: esc(gameTitle(g)), sub: gamePriceLabel(g), btn: 'Купить'
     })));
     return out;
   }
@@ -907,10 +933,10 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     return `<article class="glass-game"><button class="game-poster" data-tier="deluxe" data-preset-period="12m">${deluxeArt()}<span class="platform">Подписка</span></button>${favBtn(t.id)}<div class="game-copy"><button class="game-name" data-tier="deluxe" data-preset-period="12m">PS Plus Deluxe</button><small>12 месяцев</small><b class="gold-price">${money(t.prices['12m'])}</b><button class="small-buy ${added?'added':''}" ${added?'data-tab="cart"':'data-popadd="deluxe"'}>${added?'✓ В корзине':'В корзину'}</button></div></article>`;
   }
   function renderHome() {
-    const games=catalog.games||[], deluxe=tierOf('deluxe');
+    const games=visibleGames(), deluxe=tierOf('deluxe');
     const hasDeluxe=deluxe&&deluxe.prices&&deluxe.prices['12m']!=null&&periodOf('12m');
     const byId=id=>games.find(g=>g.id===id);
-    const gameSlide=g=>{const attr=`data-game="${esc(g.id)}"`, title=g.id==='gta6'?'Grand Theft Auto VI':g.id==='fifa27'?'FIFA 27':g.title;return `<article class="feature-card"><button class="feature-cover" ${attr}><span class="banner-label"><small>PlayStation</small><b>${esc(title)}</b><em>${esc(g.edition||'Цифровое издание')}</em></span>${cover(g,'banner-art')}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>${esc(title)}</h2><p>${esc(g.edition||'Стандартное издание')} · ${esc((g.tag||'PS5').replace('PlayStation 5','PS5'))}</p><div class="feature-bottom"><strong>${money(g.price)}</strong><button ${attr}>Подробнее <span>→</span></button></div></div></article>`;};
+    const gameSlide=g=>{const attr=`data-game="${esc(g.id)}"`, title=g.id==='gta6'?'Grand Theft Auto VI':g.id==='fifa27'?'FIFA 27':gameTitle(g);return `<article class="feature-card"><button class="feature-cover" ${attr}><span class="banner-label"><small>PlayStation</small><b>${esc(title)}</b><em>${esc(gameSubtitle(g))}</em></span>${cover(g,'banner-art')}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>${esc(title)}</h2><p>${esc(gameSubtitle(g))} · ${esc((g.tag||'PS5').replace('PlayStation 5','PS5'))}</p><div class="feature-bottom"><strong>${gamePriceLabel(g)}</strong><button ${attr}>Подробнее <span>→</span></button></div></div></article>`;};
     const deluxeSlide=()=>`<article class="feature-card"><button class="feature-cover" data-tier="deluxe" data-preset-period="12m">${deluxeArt(true)}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>PS Plus Deluxe</h2><p>Подписка · 12 месяцев</p><div class="feature-bottom"><strong>${money(deluxe.prices['12m'])}</strong><button data-tier="deluxe" data-preset-period="12m">Подробнее <span>→</span></button></div></div></article>`;
     const slides=['wolverine','gta6','deluxe','fifa27'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxeSlide()]:[]):byId(id)?[gameSlide(byId(id))]:[]);
     const pop=['gta6','deluxe','fifa27'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxePopular(deluxe)]:[]):byId(id)?[gameCard(byId(id))]:[]);
@@ -918,9 +944,9 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     if(slides.length) startCarousel();
   }
   function renderGames() {
-    const games = catalog.games || [];
+    const games = visibleGames();
     app.innerHTML = `<section class="glass-pagehead">${topbar('Каталог игр')}<h1>Найди свою игру</h1><p class="home-sub">Цифровые игры для PlayStation</p></section><div class="catalog-filter"><input id="gameSearch" type="search" placeholder="Поиск игр" aria-label="Поиск игр"><select id="gameSort" aria-label="Сортировка"><option value="default">По умолчанию</option><option value="asc">Сначала дешевле</option><option value="desc">Сначала дороже</option></select></div><div id="gameCount" class="catalog-count">${games.length} игр</div><div class="games" id="gameList">${games.map(gameCard).join('')}</div>${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Не нашли нужную игру?</b><small>Оставьте индивидуальную заявку</small></span><i>›</i></button>':''}`;
-    const filter=()=>{let q=document.getElementById('gameSearch').value.toLowerCase().trim(),sort=document.getElementById('gameSort').value;let a=games.filter(g=>g.title.toLowerCase().includes(q));if(sort!=='default')a.sort((x,y)=>sort==='asc'?x.price-y.price:y.price-x.price);document.getElementById('gameCount').textContent=a.length+' игр';document.getElementById('gameList').innerHTML=a.map(gameCard).join('')||'<p class="tiny">Игры не найдены</p>';};
+    const filter=()=>{let q=document.getElementById('gameSearch').value.toLowerCase().trim(),sort=document.getElementById('gameSort').value;let a=games.filter(g=>gameTitle(g).toLowerCase().includes(q));if(sort!=='default')a.sort((x,y)=>sort==='asc'?gameMin(x)-gameMin(y):gameMin(y)-gameMin(x));document.getElementById('gameCount').textContent=a.length+' игр';document.getElementById('gameList').innerHTML=a.map(gameCard).join('')||'<p class="tiny">Игры не найдены</p>';};
     document.getElementById('gameSearch').addEventListener('input',filter);document.getElementById('gameSort').addEventListener('change',filter);
   }
 
@@ -941,7 +967,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 
   function renderFav() {
     const tl = catalog.tiers.filter(t => favs.includes(t.id));
-    const gl = (catalog.games || []).filter(g => favs.includes(g.id));
+    const gl = visibleGames().filter(g => favs.includes(g.id));
     const body = (tl.length || gl.length)
       ? (gl.length ? `<div class="games" style="padding-top:0">${gl.map(gameCard).join('')}</div>` : '')
         + (tl.length ? `<div class="tiers">${tl.map(tierCard).join('')}</div>` : '')
@@ -984,8 +1010,11 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 
   function renderGame() {
     const g = gameOf(state.tierId); if(!g){state.view='home';return renderHome();}
-    const added=cart.some(i=>i.t===g.id);
-    app.innerHTML=`<section class="glass-pagehead">${topbar('Об игре',{right:favBtn(g.id)})}</section><main class="detail-main"><div class="detail-cover">${cover(g,'detail-image')}<span class="platform">${esc(g.tag||'PlayStation')}</span></div><h1>${esc(g.title)}</h1><p class="home-sub">${esc(g.edition||'Стандартное издание')}</p><div class="detail-price">${money(g.price)}</div><button class="small-buy ${added?'added':''}" ${added?'data-tab="cart"':'data-add'}>${added?'✓ В корзине':'Добавить в корзину'}</button><div class="detail-chips"><span>${esc(g.tag||'PlayStation')}</span><span>${esc(g.edition||'Стандартное')}</span><span>Цифровой формат</span></div>${g.lead?`<div class="card"><h3>Об игре</h3><p class="lead">${esc(g.lead)}</p></div>`:''}${(g.images||[]).length?`<div class="gal">${g.images.map(u=>`<img src="${esc(u)}" alt="${esc(g.title)}" loading="lazy">`).join('')}</div>`:''}${(g.points||[]).length?`<ul class="features card">${g.points.map(p=>`<li><span>✓</span>${esc(p)}</li>`).join('')}</ul>`:''}<div class="card"><h3>Как купить</h3><ol class="buy-steps"><li>Оформите заказ — добавьте игру в корзину.</li><li>Подтвердите детали — менеджер согласует оплату и срок выдачи.</li><li>Получите игру — следуйте инструкции менеджера.</li></ol></div>${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Нужна помощь?</b><small>Связаться с менеджером</small></span><i>›</i></button>':''}</main><div class="purchase-bar"><div><small>Стоимость</small><b>${money(g.price)}</b></div><button ${added?'data-tab="cart"':'data-add'}>${added?'В корзину →':'Купить игру'}</button></div>`;
+    const chosen=selectedGame(g), variants=gameEditions(g);
+    const added=cart.some(i=>i.t===chosen.id);
+    const picker=variants.length>1?`<div class="edition-picker" role="group" aria-label="Выберите издание"><h3>Выберите издание</h3>${variants.map(v=>`<button type="button" class="edition-option ${v.id===chosen.id?'selected':''}" data-edition="${esc(v.id)}" aria-pressed="${v.id===chosen.id}"><span class="edition-radio">${v.id===chosen.id?'✓':''}</span><span class="edition-info"><b>${esc(v.edition)}</b><small>PS5</small></span><strong>${money(v.price)}</strong></button>`).join('')}</div>`:'';
+    const availability=g.availability?`<p class="edition-availability">${esc(g.availability)}</p>`:'';
+    app.innerHTML=`<section class="glass-pagehead">${topbar('Об игре',{right:favBtn(g.id)})}</section><main class="detail-main"><div class="detail-cover">${cover(g,'detail-image')}<span class="platform">${esc(g.tag||'PlayStation')}</span></div><h1>${esc(gameTitle(g))}</h1><p class="home-sub">${esc(chosen.edition||'Стандартное издание')}</p><div class="detail-price">${money(chosen.price)}</div>${availability}${picker}<button class="small-buy ${added?'added':''}" ${added?'data-tab="cart"':'data-add'}>${added?'✓ В корзине':g.availability?'Оформить предзаказ':'Добавить в корзину'}</button><div class="detail-chips"><span>${esc(g.tag||'PlayStation')}</span><span>${esc(chosen.edition||'Стандартное')}</span><span>Цифровой формат</span></div>${g.lead?`<div class="card"><h3>Об игре</h3><p class="lead">${esc(g.lead)}</p></div>`:''}${(g.images||[]).length?`<div class="gal">${g.images.map(u=>`<img src="${esc(u)}" alt="${esc(gameTitle(g))}" loading="lazy">`).join('')}</div>`:''}${(g.points||[]).length?`<ul class="features card">${g.points.map(p=>`<li><span>✓</span>${esc(p)}</li>`).join('')}</ul>`:''}<div class="card"><h3>Как купить</h3><ol class="buy-steps"><li>Оформите заказ — добавьте игру в корзину.</li><li>Подтвердите детали — менеджер согласует оплату и срок выдачи.</li><li>Получите игру — следуйте инструкции менеджера.</li></ol></div>${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Нужна помощь?</b><small>Связаться с менеджером</small></span><i>›</i></button>':''}</main><div class="purchase-bar"><div><small>Стоимость</small><b>${money(chosen.price)}</b></div><button ${added?'data-tab="cart"':'data-add'}>${added?'В корзину →':g.availability?'Предзаказ':'Купить игру'}</button></div>`;
   }
 
 
@@ -1424,7 +1453,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   });
 
   app.addEventListener('click', e => {
-    const el = e.target.closest('[data-existing],[data-popadd],[data-quickadd],[data-tier],[data-period],[data-add],[data-fav],[data-back],[data-contact],[data-tab],[data-inc],[data-dec],[data-rm],[data-clear],[data-checkout],[data-ua],[data-send],[data-ckback],[data-cksave],[data-ckhow],[data-forget],[data-game],[data-wallet],[data-view],[data-menu],[data-wpre],[data-wua],[data-whow],[data-wsend],[data-rvstar],[data-rvsend]');
+    const el = e.target.closest('[data-existing],[data-popadd],[data-quickadd],[data-tier],[data-period],[data-edition],[data-add],[data-fav],[data-back],[data-contact],[data-tab],[data-inc],[data-dec],[data-rm],[data-clear],[data-checkout],[data-ua],[data-send],[data-ckback],[data-cksave],[data-ckhow],[data-forget],[data-game],[data-wallet],[data-view],[data-menu],[data-wpre],[data-wua],[data-whow],[data-wsend],[data-rvstar],[data-rvsend]');
     if (!el) return;
     const d = el.dataset;
     if ('menu' in d) { haptic(); openMenu(); }
@@ -1434,7 +1463,15 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     else if (d.tier) { haptic(); go('tier', d.tier, d.presetPeriod); }
     else if (d.game) { haptic(); go('game', d.game); }
     else if (d.period) { haptic(); state.periodId = d.period; render(); }
-    else if ('add' in d) addToCart(state.tierId, state.periodId);
+    else if (d.edition && state.view==='game') {
+      const g=gameOf(state.tierId);
+      if(g && gameEditions(g).some(v=>v.id===d.edition)){ haptic(); state.periodId=d.edition; render(); }
+    }
+    else if ('add' in d) {
+      const g=state.view==='game'?gameOf(state.tierId):null;
+      if(g) addToCart(selectedGame(g).id,'g');
+      else addToCart(state.tierId,state.periodId);
+    }
     else if (d.fav) {
       favs = favs.includes(d.fav) ? favs.filter(x => x !== d.fav) : favs.concat(d.fav);
       saveFavs(); haptic();
