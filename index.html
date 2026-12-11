@@ -506,6 +506,42 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 #app .detail-cover .detail-image{display:block;width:100%;height:auto;max-height:none;aspect-ratio:auto;object-fit:contain;padding:0;margin:0}
 #app .detail-cover .cover-fallback{aspect-ratio:1}
 /* Preserve the approved featured banner and subscription artwork. */
+
+/* LUMO — marketing home only; catalog and detail artwork rules unchanged. */
+.marketing-home h1{font-size:clamp(21px,6.3vw,28px);margin-top:11px;letter-spacing:-.035em}
+.marketing-home .home-sub{margin:7px 0 13px;font-size:12px}
+.marketing-carousel .marketing-slide{position:relative;isolation:isolate;min-height:212px;overflow:hidden;border-radius:20px;border:1px solid #69516f;display:flex;justify-content:center;background:linear-gradient(125deg,#20152e,#5b294e);box-shadow:inset 0 1px 0 #ffffff15}
+.marketing-carousel .promo-wolverine{background:linear-gradient(120deg,#201a0d,#63521f);border-color:#8e773c}
+.marketing-carousel .promo-deluxe{background:linear-gradient(125deg,#211c15,#5d4424);border-color:#8c7141}
+.marketing-carousel .promo-wallet{background:linear-gradient(125deg,#102824,#21574e);border-color:#427b6d}
+.marketing-art{position:absolute;inset:0 0 0 auto;width:48%;display:flex;align-items:center;justify-content:center;z-index:-1;overflow:hidden;pointer-events:none}
+.marketing-art .marketing-cover{width:100%;height:100%;object-fit:contain;object-position:center;display:block}
+.marketing-art .deluxe-art{height:auto;aspect-ratio:1;background:transparent}
+.marketing-art .marketing-wallet-icon{width:80%;height:auto;filter:drop-shadow(0 10px 18px #0005)}
+.marketing-copy{width:54%;align-self:flex-start;min-width:0;padding:14px 8px 14px 14px;display:flex;flex-direction:column;align-items:flex-start;gap:7px;background:linear-gradient(90deg,#0a0b1699 0%,#0a0b1655 77%,transparent 100%);flex:0 0 54%}
+.marketing-copy h2{font-size:clamp(17px,5.3vw,23px);font-weight:850;letter-spacing:-.03em;line-height:1.08;max-width:90%;text-shadow:0 2px 8px #0008}
+.marketing-copy p{font-size:11px;color:#e1dce7;line-height:1.3;max-width:90%;text-shadow:0 1px 4px #000a}
+.marketing-copy strong{font-size:clamp(18px,5.7vw,24px);line-height:1.1;color:var(--yellow);white-space:nowrap;margin-top:2px;text-shadow:0 2px 5px #0008}
+.marketing-kicker{font-size:9px;text-transform:uppercase;font-weight:750;color:var(--yellow);letter-spacing:.06em}
+.marketing-copy .marketing-cta{display:flex;align-items:center;justify-content:space-between;gap:7px;background:var(--yellow);color:#17130d;border-radius:11px;padding:10px 11px;font-size:11px;font-weight:800;white-space:nowrap;margin-top:auto;min-height:36px;max-width:100%}
+.marketing-cta span{font-size:17px;line-height:.8}
+.marketing-carousel .dots{margin:9px 0 0!important;padding:0}
+.marketing-sections .glass-tiles{padding-top:13px;gap:9px}
+.marketing-sections .glass-tile{position:relative;min-height:80px;padding:11px 10px 11px 49px;gap:4px;justify-content:center;border-radius:15px}
+.marketing-sections .tile-top{position:absolute;left:11px;top:50%;transform:translateY(-50%)}
+.marketing-sections .tile-top svg{width:29px;height:29px;filter:drop-shadow(0 0 9px currentColor)}
+.marketing-sections .tile-top span{display:none}
+.marketing-sections .glass-tile b{font-size:15px}.marketing-sections .glass-tile small{font-size:11px;line-height:1.3}
+/* Recommendations retain native cover ratios without stretching short cards. */
+#app .home-popular{align-items:flex-start}
+#app .home-popular .glass-game{align-self:flex-start}
+.marketing-benefits{margin:15px 14px 0;padding:12px;border:1px solid #555065;border-radius:16px;background:linear-gradient(115deg,#302c32,#192336);display:grid;gap:10px}
+.marketing-benefits h2{font-size:15px;letter-spacing:-.02em}
+.marketing-benefits>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.marketing-benefits>div>span{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;border-right:1px solid #ffffff17}
+.marketing-benefits>div>span:last-child{border-right:0}.marketing-benefits svg{width:23px;height:23px;color:var(--yellow)}.marketing-benefits small{font-size:11px;line-height:1.25;color:#d8dfed}
+@media(max-width:350px){.marketing-copy{padding-left:11px}.marketing-copy .marketing-cta{font-size:10px;padding:9px 8px}.marketing-sections .glass-tile{padding-left:42px}.marketing-sections .tile-top{left:8px}.marketing-sections .tile-top svg{width:25px;height:25px}.marketing-sections .glass-tile b{font-size:13px}.marketing-sections .glass-tile small{font-size:10px}}
+
 </style> 
 
 <style id="lumo-intro-css">
@@ -948,13 +984,18 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     const games=visibleGames(), deluxe=tierOf('deluxe');
     const hasDeluxe=deluxe&&deluxe.prices&&deluxe.prices['12m']!=null&&periodOf('12m');
     const byId=id=>games.find(g=>g.id===id);
-    const gameSlide=g=>{const attr=`data-game="${esc(g.id)}"`, title=g.id==='gta6'?'Grand Theft Auto VI':g.id==='fifa27'?'FIFA 27':gameTitle(g);return `<article class="feature-card"><button class="feature-cover" ${attr}><span class="banner-label"><small>PlayStation</small><b>${esc(title)}</b><em>${esc(gameSubtitle(g))}</em></span>${cover(g,'banner-art')}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>${esc(title)}</h2><p>${esc(gameSubtitle(g))} · ${esc((g.tag||'PS5').replace('PlayStation 5','PS5'))}</p><div class="feature-bottom"><strong>${gamePriceLabel(g)}</strong><button ${attr}>Подробнее <span>→</span></button></div></div></article>`;};
-    const deluxeSlide=()=>`<article class="feature-card"><button class="feature-cover" data-tier="deluxe" data-preset-period="12m">${deluxeArt(true)}</button><div class="feature-copy"><div class="eyebrow">В ЦЕНТРЕ ВНИМАНИЯ</div><h2>PS Plus Deluxe</h2><p>Подписка · 12 месяцев</p><div class="feature-bottom"><strong>${money(deluxe.prices['12m'])}</strong><button data-tier="deluxe" data-preset-period="12m">Подробнее <span>→</span></button></div></div></article>`;
-    const slides=['wolverine','gta6','deluxe','fifa27'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxeSlide()]:[]):byId(id)?[gameSlide(byId(id))]:[]);
-    const pop=['gta6','deluxe','fifa27'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxePopular(deluxe)]:[]):byId(id)?[gameCard(byId(id))]:[]);
-    app.innerHTML = `<section class="glass-home">${topbar('',{home:true})}<h1>Время играть</h1><p class="home-sub">Игры, подписки и пополнение</p></section>${slides.length?`<section class="glass-carousel"><div class="car-track" id="carTrack">${slides.join('')}</div><div class="dots" id="carDots">${slides.map((_,i)=>'<button class="dot" aria-label="Баннер '+(i+1)+'"></button>').join('')}</div></section>`:''}<h2 class="sec-h">Разделы</h2>${sectionTiles()}${pop.length?`<div class="sec-row"><h2 class="sec-h">Популярное</h2><button class="rv-all" data-view="games">Все игры →</button></div><div class="games home-popular">${pop.join('')}</div>`:''}${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Нужна помощь?</b><small>Связаться с менеджером</small></span><i>›</i></button>':''}${homeReviewsHtml()}`;
+    const promo=(attr,theme,kicker,title,subtitle,price,button,art)=>`<article class="feature-card marketing-slide ${theme}"><div class="marketing-art" aria-hidden="true">${art}</div><div class="marketing-copy"><span class="marketing-kicker">${kicker}</span><h2>${title}</h2><p>${subtitle}</p><strong>${price}</strong><button class="marketing-cta" ${attr}>${button}<span>›</span></button></div></article>`;
+    const gameSlide=g=>promo(`data-game="${esc(g.id)}"`,g.id==='gta6'?'promo-gta':'promo-wolverine',g.id==='gta6'?'В центре внимания':'Выбор LUMO',g.id==='gta6'?'Grand Theft Auto VI':esc(gameTitle(g)),g.id==='gta6'?'Standard / Ultimate Edition':esc(gameSubtitle(g)),gamePriceLabel(g),g.id==='gta6'?'Выбрать издание':'Подробнее',cover(g,'marketing-cover'));
+    const deluxeSlide=()=>promo('data-tier="deluxe" data-preset-period="12m"','promo-deluxe','Год игр','PS Plus Deluxe','12 месяцев · Больше возможностей',money(deluxe.prices['12m']),'Выбрать подписку',deluxeArt());
+    const walletSlide=()=>promo('data-wallet','promo-wallet','Твой баланс','Пополнение PSN','Выбери нужную сумму','1 ₴ = '+esc(rateStr(WCFG().rate))+' '+esc(catalog.currency),'Пополнить баланс',walletGold('marketing-wallet-icon'));
+    const slides=['gta6','deluxe','wallet','wolverine'].flatMap(id=>id==='deluxe'?(hasDeluxe?[deluxeSlide()]:[]):id==='wallet'?[walletSlide()]:byId(id)?[gameSlide(byId(id))]:[]);
+    const recommended=['bf6','ufc6','mw4','nhl27','nba2k27','forza6','fifa27'].map(byId).filter(Boolean);
+    const pop=(recommended.length?recommended:games.filter(g=>!['gta6','wolverine'].includes(g.id))).map(gameCard);
+    const benefits=`<section class="marketing-benefits"><h2>Почему LUMO?</h2><div><span>${glassIcon('wallet')}<small>Цены<br>в рублях</small></span><span>${supportIcon}<small>Поддержка<br>менеджера</small></span><span>${glassIcon('games')}<small>Удобный<br>заказ</small></span></div></section>`;
+    app.innerHTML = `<section class="glass-home marketing-home">${topbar('',{home:true})}<h1>Твой мир PlayStation</h1><p class="home-sub">Игры, подписки и пополнение в одном месте</p></section>${slides.length?`<section class="glass-carousel marketing-carousel"><div class="car-track" id="carTrack">${slides.join('')}</div><div class="dots" id="carDots">${slides.map((_,i)=>'<button class="dot" aria-label="Баннер '+(i+1)+'"></button>').join('')}</div></section>`:''}<div class="marketing-sections">${sectionTiles()}</div>${pop.length?`<div class="sec-row"><h2 class="sec-h">Рекомендуем</h2><button class="rv-all" data-view="games">Все игры →</button></div><div class="games home-popular">${pop.join('')}</div>`:''}${benefits}${homeReviewsHtml()}${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Не нашли нужную игру?</b><small>Написать менеджеру</small></span><i>›</i></button>':''}`;
     if(slides.length) startCarousel();
   }
+
   function renderGames() {
     const games = visibleGames();
     app.innerHTML = `<section class="glass-pagehead">${topbar('Каталог игр')}<h1>Найди свою игру</h1><p class="home-sub">Цифровые игры для PlayStation</p></section><div class="catalog-filter"><input id="gameSearch" type="search" placeholder="Поиск игр" aria-label="Поиск игр"><select id="gameSort" aria-label="Сортировка"><option value="default">По умолчанию</option><option value="asc">Сначала дешевле</option><option value="desc">Сначала дороже</option></select></div><div id="gameCount" class="catalog-count">${games.length} игр</div><div class="games" id="gameList">${games.map(gameCard).join('')}</div>${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Не нашли нужную игру?</b><small>Оставьте индивидуальную заявку</small></span><i>›</i></button>':''}`;
