@@ -19,7 +19,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
-from aiogram.filters import CommandObject, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     CallbackQuery,
     FSInputFile,
@@ -596,6 +596,11 @@ def review_db():
         CREATE TABLE IF NOT EXISTS completed_orders (
             order_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, completed INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS admin_imports (
+            kind TEXT NOT NULL CHECK(kind IN ('order','review')), source_key TEXT NOT NULL,
+            record_id TEXT NOT NULL, admin_id INTEGER NOT NULL, created INTEGER NOT NULL,
+            PRIMARY KEY(kind,source_key), UNIQUE(kind,record_id)
+        );
     """)
     return db
 
@@ -656,7 +661,9 @@ def customer_orders(uid):
     # Старые выполненные заказы учитываем один раз, даже без состава и суммы.
     with closing(review_db()) as db:
         db.execute('BEGIN')
-        records = db.execute('SELECT order_id,date,items,total,status FROM shop_orders WHERE user_id=? ORDER BY order_id DESC', (uid,)).fetchall()
+        records = db.execute("""SELECT o.order_id,o.date,o.items,o.total,o.status,
+            EXISTS(SELECT 1 FROM admin_imports a WHERE a.kind='order' AND a.record_id=CAST(o.order_id AS TEXT)) AS archive
+            FROM shop_orders o WHERE o.user_id=? ORDER BY o.order_id DESC""", (uid,)).fetchall()
         legacy = db.execute('SELECT c.order_id,c.completed FROM completed_orders c WHERE c.user_id=? AND NOT EXISTS (SELECT 1 FROM shop_orders o WHERE o.order_id=c.order_id) ORDER BY c.order_id DESC', (uid,)).fetchall()
         result = [dict(r, items=json.loads(r['items'])) for r in records]
         result.extend(dict(order_id=r['order_id'], date=datetime.fromtimestamp(r['completed'], ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M'), items=[], total=None, status='done', legacy=True) for r in legacy)
@@ -681,7 +688,7 @@ async def update_admin_order_message(callback, number, uid, status):
 
 @dp.callback_query(F.data.startswith('order_status:'))
 async def cb_order_status(callback: CallbackQuery) -> None:
-    if callback.from_user.id != ADMIN_ID:
+    if not admin_allowed(callback):
         await callback.answer('Нет доступа.', show_alert=True)
         return
     parts = (callback.data or '').split(':')
@@ -700,7 +707,10 @@ async def cb_order_status(callback: CallbackQuery) -> None:
 def published_reviews():
     with closing(review_db()) as db:
         return [dict(row) for row in db.execute(
-            "SELECT id, name, date, text, rating FROM reviews WHERE status='approved' ORDER BY created,id"
+            """SELECT r.id,r.name,r.date,r.text,r.rating,
+            CASE WHEN a.record_id IS NOT NULL THEN 'archive' ELSE 'customer' END AS source
+            FROM reviews r LEFT JOIN admin_imports a ON a.kind='review' AND a.record_id=r.id
+            WHERE r.status='approved' ORDER BY r.created,r.id"""
         )]
 
 
@@ -747,7 +757,7 @@ async def submit_review(message, bot, rv):
 
 @dp.callback_query(F.data.startswith("rv_"))
 async def cb_review_moderate(callback: CallbackQuery) -> None:
-    if callback.from_user.id != ADMIN_ID:
+    if not admin_allowed(callback):
         await callback.answer('Нет доступа.', show_alert=True)
         return
     action, _, rid = (callback.data or '').partition(':')
@@ -776,7 +786,7 @@ async def cb_review_moderate(callback: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith('order_done:'))
 async def cb_order_done(callback: CallbackQuery) -> None:
-    if callback.from_user.id != ADMIN_ID:
+    if not admin_allowed(callback):
         await callback.answer('Нет доступа.', show_alert=True)
         return
     parts = (callback.data or '').split(':')
@@ -955,6 +965,319 @@ async def cb_order(callback: CallbackQuery, bot: Bot) -> None:
     )
 
 
+# ---------- Закрытая панель администратора ----------
+# Импорт по одной реальной записи. Источник хранится только в закрытой БД.
+ADMIN_DRAFTS = {}
+ADMIN_TTL = 1800
+
+
+def admin_allowed(event):
+    msg = getattr(event, 'message', None) or event
+    chat = getattr(msg, 'chat', None)
+    user = getattr(event, 'from_user', None)
+    return bool(ADMIN_ID and user and user.id == ADMIN_ID and chat
+                and chat.type == 'private' and chat.id == ADMIN_ID)
+
+
+def admin_buttons(rows):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=label, callback_data=action)] for label, action in rows])
+
+
+def admin_menu():
+    return admin_buttons([
+        ('💬 Перенести отзыв из переписки', 'adm:review'),
+        ('📦 Внести архивный заказ', 'adm:order'),
+        ('⭐ Управление отзывами', 'adm:reviews:0'),
+        ('📋 Управление заказами', 'adm:orders:0'),
+        ('📊 Статистика', 'adm:stats'),
+        ('Закрыть', 'adm:close'),
+    ])
+
+
+def admin_new_draft(kind):
+    draft = {'kind': kind, 'step': 0, 'token': uuid.uuid4().hex[:16],
+             'expires': time.monotonic() + ADMIN_TTL, 'data': {}}
+    ADMIN_DRAFTS[ADMIN_ID] = draft
+    return draft
+
+
+def admin_draft():
+    draft = ADMIN_DRAFTS.get(ADMIN_ID)
+    if draft and draft['expires'] <= time.monotonic():
+        ADMIN_DRAFTS.pop(ADMIN_ID, None)
+        return None
+    return draft
+
+
+def archive_date(text):
+    if not re.fullmatch(r'\d{2}\.\d{2}\.\d{4}', text):
+        raise ValueError('Дата в формате ДД.ММ.ГГГГ.')
+    try:
+        dt = datetime.strptime(text, '%d.%m.%Y').replace(tzinfo=ZoneInfo('Europe/Moscow'))
+    except ValueError:
+        raise ValueError('Проверь дату.') from None
+    if dt.date() > datetime.now(ZoneInfo('Europe/Moscow')).date() or dt.year < 2010:
+        raise ValueError('Укажи фактическую прошедшую дату заказа.')
+    return int(dt.timestamp())
+
+
+def admin_import_order(data):
+    # Числовой источник — настоящий старый номер заявки, а не новый номер.
+    # Для заказа вне бота — уникальный архивный идентификатор (например номер чека).
+    ref = data['ref'].strip().casefold()
+    if not re.fullmatch(r'[\w./-]{1,80}', ref):
+        raise ValueError('Некорректный номер или архивная ссылка.')
+    original = int(ref) if ref.isascii() and ref.isdigit() else None
+    if original is not None and not 0 < original < 10**12:
+        raise ValueError('Некорректный номер заказа.')
+    uid = data['uid']
+    date = data['date']
+    stamp = archive_date(date)
+    product = data['product'].strip()
+    amount = data['amount']
+    if not 0 <= uid < 2**52 or not 0 < amount <= 10000000 or not 1 <= len(product) <= 300:
+        raise ValueError('Проверь данные заказа.')
+    total = f'{amount:,}'.replace(',', ' ') + ' ₽'
+    source = str(original) if original is not None else ref
+    with closing(review_db()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM admin_imports WHERE kind='order' AND source_key=?", (source,)).fetchone():
+            raise ValueError('Этот архивный заказ уже внесён.')
+        if original is not None:
+            if db.execute('SELECT 1 FROM shop_orders WHERE order_id=? UNION SELECT 1 FROM completed_orders WHERE order_id=?', (original, original)).fetchone():
+                raise ValueError('Заказ уже есть в базе. Открой управление заказами; повторно добавлять его нельзя.')
+            number = original
+        else:
+            maximum = db.execute('SELECT MAX(n) FROM (SELECT MAX(order_id) n FROM shop_orders UNION ALL SELECT MAX(order_id) n FROM completed_orders)').fetchone()[0] or 0
+            number = max(next_order_number(), maximum + 1)
+        if db.execute('SELECT 1 FROM shop_orders WHERE user_id=? AND date LIKE ? AND items=? AND total=? AND status<>\'cancelled\'',
+                      (uid, date+'%', json.dumps([product], ensure_ascii=False), total)).fetchone():
+            raise ValueError('Похожий заказ уже есть (дата, клиент, товар и сумма). Проверь историю.')
+        db.execute('INSERT INTO shop_orders VALUES (?,?,?,?,?,?,?,?)',
+                   (number, uid, stamp, date, json.dumps([product], ensure_ascii=False), total, 'done', int(time.time())))
+        db.execute('INSERT INTO completed_orders VALUES (?,?,?)', (number, uid, stamp))
+        db.execute('INSERT INTO admin_imports VALUES (?,?,?,?,?)', ('order', source, str(number), ADMIN_ID, int(time.time())))
+        # Не уменьшаем старый счётчик: он нужен также для старых версий бота.
+        try:
+            old = int(ORDER_COUNTER_FILE.read_text().strip())
+        except (FileNotFoundError, ValueError):
+            old = 0
+        ORDER_COUNTER_FILE.write_text(str(max(old, number)))
+    return number
+
+
+def forwarded_review(message):
+    origin = getattr(message, 'forward_origin', None)
+    kind = getattr(origin, 'type', None)
+    if kind not in ('user', 'hidden_user') or not message.text:
+        raise ValueError('Перешли оригинальное текстовое сообщение клиента (не скопированный текст).')
+    sender = getattr(origin, 'sender_user', None)
+    if sender and (sender.id == ADMIN_ID or sender.is_bot):
+        raise ValueError('Нужен отзыв клиента, не сообщение администратора или бота.')
+    name = sender.full_name if sender else getattr(origin, 'sender_user_name', '')
+    text = message.text.strip()
+    if not name or not 1 <= len(text) <= 500:
+        raise ValueError('Имя автора обязательно; текст — от 1 до 500 символов.')
+    stamp = int(origin.date.timestamp())
+    date = datetime.fromtimestamp(stamp, ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y')
+    source = hashlib.sha256(json.dumps([sender.id if sender else name, stamp, text], ensure_ascii=False).encode()).hexdigest()
+    return {'uid': sender.id if sender else 0, 'name': name[:100], 'text': text,
+            'date': date, 'source': source, 'stamp': stamp}
+
+
+def admin_import_review(data):
+    if not 1 <= data['stars'] <= 5:
+        raise ValueError('Оценка должна быть от 1 до 5.')
+    with closing(review_db()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM admin_imports WHERE kind='review' AND source_key=?", (data['source'],)).fetchone() or db.execute('SELECT 1 FROM reviews WHERE name=? AND text=?', (data['name'], data['text'])).fetchone():
+            raise ValueError('Этот отзыв уже есть в базе. Повторно не публикуем.')
+        rid = uuid.uuid4().hex
+        db.execute('INSERT INTO reviews VALUES (?,?,?,?,?,?,?,?)',
+                   (rid, data['uid'], data['name'], data['stars'], data['text'], data['date'], data['stamp'], 'approved'))
+        db.execute('INSERT INTO admin_imports VALUES (?,?,?,?,?)', ('review', data['source'], rid, ADMIN_ID, int(time.time())))
+    return rid
+
+
+def shop_stats():
+    with closing(review_db()) as db:
+        db.execute('BEGIN')
+        # Каждая заявка учитывается один раз. Старые отметки без shop_orders тоже входят.
+        done = db.execute("""SELECT COUNT(*) FROM (
+            SELECT order_id FROM shop_orders WHERE status='done'
+            UNION SELECT order_id FROM completed_orders c WHERE NOT EXISTS
+            (SELECT 1 FROM shop_orders o WHERE o.order_id=c.order_id))""").fetchone()[0]
+        archived = db.execute("""SELECT COUNT(*) FROM admin_imports a JOIN shop_orders o
+            ON CAST(o.order_id AS TEXT)=a.record_id WHERE a.kind='order' AND o.status='done'""").fetchone()[0]
+        count, rating = db.execute("SELECT COUNT(*), AVG(rating) FROM reviews WHERE status='approved'").fetchone()
+    return {'completed': done, 'archived': archived, 'review_count': count,
+            'rating': round(rating, 1) if rating is not None else None}
+
+
+def admin_preview(draft):
+    d = draft['data']
+    if draft['kind'] == 'review':
+        return ('<b>Предпросмотр отзыва</b>\n' + html.escape(d['name']) + ' · ' + d['date'] + '\n'
+                + '★'*d['stars'] + '☆'*(5-d['stars']) + '\n' + html.escape(d['text'])
+                + '\n\nИсточник: переписка, добавлено магазином. Подтверди только если оценка действительно дана клиентом и он разрешил публикацию.')
+    return (f'<b>Архивный выполненный заказ</b>\nИсточник: {html.escape(d["ref"])}\n'
+            f'Дата: {d["date"]}\nТовар: {html.escape(d["product"])}\nСумма: {d["amount"]} ₽\n'
+            f'Клиент: {d["uid"] or "не указан — только общая статистика"}\n\n'
+            'Подтверди, что заказ действительно выполнен и ранее не был учтён. Уведомление клиенту не отправляется.')
+
+
+@dp.message(Command('admin'))
+async def cmd_admin(message: Message):
+    if not admin_allowed(message):
+        return
+    ADMIN_DRAFTS.pop(ADMIN_ID, None)
+    await message.answer('<b>⚙️ LUMO ADMIN</b>\nУправление магазином', reply_markup=admin_menu())
+
+
+@dp.callback_query(F.data.startswith('adm:'))
+async def cb_admin(callback: CallbackQuery):
+    if not admin_allowed(callback):
+        await callback.answer('Нет доступа.', show_alert=True)
+        return
+    parts = (callback.data or '').split(':')
+    action = parts[1] if len(parts)>1 else ''
+    msg = callback.message
+    if action == 'confirm':
+        draft = admin_draft()
+        if len(parts)!=3 or not draft or draft['step']!='confirm' or parts[2]!=draft['token']:
+            await callback.answer('Предпросмотр устарел. Открой /admin.', show_alert=True)
+            return
+        ADMIN_DRAFTS.pop(ADMIN_ID, None)  # Один клик — одна запись.
+        try:
+            result = admin_import_review(draft['data']) if draft['kind']=='review' else admin_import_order(draft['data'])
+        except ValueError as exc:
+            await callback.answer('Запись не добавлена.', show_alert=True)
+            await msg.answer(html.escape(str(exc)), reply_markup=admin_menu())
+            return
+        except Exception:
+            logging.exception('Ошибка импорта')
+            await callback.answer('Ошибка сохранения.', show_alert=True)
+            await msg.answer('Проверь список записей перед повторным импортом.', reply_markup=admin_menu())
+            return
+        await callback.answer('Сохранено')
+        await msg.answer('✅ Отзыв опубликован.' if draft['kind']=='review' else f'✅ Архивный заказ №{result} внесён.', reply_markup=admin_menu())
+        return
+    # Старые кнопки не должны подтверждать новую запись.
+    ADMIN_DRAFTS.pop(ADMIN_ID, None)
+    await callback.answer()
+    back = [('⬅️ Меню', 'adm:menu')]
+    if action in ('menu','cancel'):
+        await msg.answer('<b>⚙️ LUMO ADMIN</b>', reply_markup=admin_menu())
+    elif action == 'close':
+        await msg.answer('Панель закрыта. /admin — открыть снова.')
+    elif action == 'review':
+        admin_new_draft('review')
+        await msg.answer('Перешли оригинальное текстовое сообщение с отзывом клиента. Публикуй только с его согласия; не пересылай личные данные и пароли.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
+    elif action == 'order':
+        admin_new_draft('order')
+        await msg.answer('Введи исходный номер старого заказа. Для покупки вне бота — уникальный номер чека/архивной записи, например чек-ABC. Если заказ уже есть в базе, не добавляй его повторно.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
+    elif action == 'stats':
+        s = shop_stats()
+        await msg.answer(f'<b>Статистика базы LUMO</b>\nВыполнено: {s["completed"]}\nИз них внесено из архива: {s["archived"]}\nОпубликовано отзывов в базе: {s["review_count"]}\nСредняя оценка в базе: {s["rating"] if s["rating"] is not None else "—"}\nОтзывы из catalog.json учитываются на витрине отдельно при объединении.', reply_markup=admin_buttons(back))
+    elif action in ('reviews','orders') and len(parts)==3 and parts[2].isdigit() and len(parts[2])<=6:
+        page=int(parts[2]); size=8; offset=page*size
+        with closing(review_db()) as db:
+            if action=='reviews':
+                rows=db.execute('SELECT id,name,rating,status FROM reviews ORDER BY created DESC,id DESC LIMIT ? OFFSET ?', (size+1,offset)).fetchall()
+                buttons=[(f'{r["rating"]}★ {r["name"][:25]} · '+{'approved':'опубликован','pending':'на проверке','rejected':'скрыт'}[r['status']], f'adm:rv:{r["id"]}') for r in rows[:size]]
+            else:
+                rows=db.execute("""SELECT order_id,user_id,status FROM shop_orders UNION ALL SELECT c.order_id,c.user_id,'done' FROM completed_orders c WHERE NOT EXISTS (SELECT 1 FROM shop_orders o WHERE o.order_id=c.order_id) ORDER BY order_id DESC LIMIT ? OFFSET ?""", (size+1,offset)).fetchall()
+                buttons=[(f'№{r["order_id"]} · {ORDER_STATUS[r["status"]]}',f'adm:ord:{r["order_id"]}') for r in rows[:size]]
+        if page: buttons.append(('‹ Назад',f'adm:{action}:{page-1}'))
+        if len(rows)>size: buttons.append(('Далее ›',f'adm:{action}:{page+1}'))
+        await msg.answer(('Отзывы' if action=='reviews' else 'Заказы')+f' · страница {page+1}' + ('' if rows else '\nЗаписей нет.'), reply_markup=admin_buttons(buttons+back))
+    elif action == 'rv' and len(parts)==3 and re.fullmatch(r'[\w-]{1,40}',parts[2]):
+        with closing(review_db()) as db:
+            row=db.execute('SELECT id,name,rating,text,date,status FROM reviews WHERE id=?',(parts[2],)).fetchone()
+        if not row:
+            await msg.answer('Отзыв не найден.',reply_markup=admin_buttons(back)); return
+        target='rejected' if row['status']=='approved' else 'approved'
+        await msg.answer(f'<b>{html.escape(row["name"])}</b> · {html.escape(row["date"])}\n'+'★'*row['rating']+'\n'+html.escape(row['text'])+'\n\n'+('Опубликован' if row['status']=='approved' else 'Не опубликован'),reply_markup=admin_buttons([('Скрыть' if target=='rejected' else 'Опубликовать',f'adm:setrv:{row["id"]}:{target}'),('⬅️ Отзывы','adm:reviews:0')]))
+    elif action == 'setrv' and len(parts)==4 and re.fullmatch(r'[\w-]{1,40}',parts[2]) and parts[3] in ('approved','rejected'):
+        with closing(review_db()) as db, db:
+            changed=db.execute('UPDATE reviews SET status=? WHERE id=? AND status<>?',(parts[3],parts[2],parts[3])).rowcount
+        await msg.answer(('✅ Статус отзыва обновлён.' if changed else 'Отзыв уже обработан или не найден.'),reply_markup=admin_buttons([('⬅️ Отзывы','adm:reviews:0')]+back))
+    elif action == 'ord' and len(parts)==3 and parts[2].isdigit() and len(parts[2])<=15:
+        number=int(parts[2])
+        with closing(review_db()) as db:
+            row=db.execute('SELECT * FROM shop_orders WHERE order_id=?',(number,)).fetchone()
+            old=db.execute('SELECT * FROM completed_orders WHERE order_id=?',(number,)).fetchone() if not row else None
+            imported=db.execute("SELECT 1 FROM admin_imports WHERE kind='order' AND record_id=?",(str(number),)).fetchone()
+        if row:
+            uid=row['user_id']; status=row['status']; items='\n'.join(json.loads(row['items']))
+            text=f'<b>Заказ №{number}</b>\nДата: {html.escape(row["date"])}\n{html.escape(items)}\nИтого: {html.escape(row["total"])}\nКлиент: {uid or "не указан"}'
+            if imported: text+='\nИсточник: архив магазина'
+            markup=order_markup(number,uid,status, f'tg://user?id={uid}' if uid else None)
+            rows=markup.inline_keyboard if markup else []
+            # Для архивной ошибки — явное отдельное подтверждение, без удаления записи.
+            if imported and status=='done': rows.append([InlineKeyboardButton(text='Исправить ошибочный импорт',callback_data=f'adm:voidcheck:{number}')])
+            rows.append([InlineKeyboardButton(text='⬅️ Заказы',callback_data='adm:orders:0')])
+            await msg.answer(text+'\n\nСтатус: '+ORDER_STATUS[status],reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        elif old:
+            await msg.answer(f'Заказ №{number}\nКлиент: {old["user_id"]}\nВыполнено ранее. Состав и сумма не сохранены.',reply_markup=admin_buttons([('⬅️ Заказы','adm:orders:0')]))
+        else: await msg.answer('Заказ не найден.',reply_markup=admin_buttons(back))
+    elif action in ('voidcheck','void') and len(parts)==3 and parts[2].isdigit() and len(parts[2])<=15:
+        number=int(parts[2])
+        if action=='voidcheck':
+            await msg.answer(f'Исключить ошибочно внесённый архивный заказ №{number} из выполненных? Запись останется в базе со статусом «Отменено».',reply_markup=admin_buttons([('Подтвердить исправление',f'adm:void:{number}'),('Отмена','adm:orders:0')]))
+        else:
+            with closing(review_db()) as db, db:
+                changed=db.execute("UPDATE shop_orders SET status='cancelled',updated=? WHERE order_id=? AND status='done' AND EXISTS(SELECT 1 FROM admin_imports WHERE kind='order' AND record_id=?)",(int(time.time()),number,str(number))).rowcount
+            await msg.answer('Запись исключена из выполненных.' if changed else 'Архивная запись не найдена или уже исправлена.',reply_markup=admin_buttons([('⬅️ Заказы','adm:orders:0')]))
+    else:
+        await msg.answer('Открой /admin заново.',reply_markup=admin_menu())
+
+
+@dp.message(F.from_user.id == ADMIN_ID, F.chat.type == 'private', F.text)
+async def admin_input(message: Message):
+    if not admin_allowed(message): return
+    draft=admin_draft()
+    if not draft: return
+    value=message.text.strip(); d=draft['data']; step=draft['step']
+    if value=='/cancel':
+        ADMIN_DRAFTS.pop(ADMIN_ID,None)
+        await message.answer('Ввод отменён.',reply_markup=admin_menu()); return
+    if value.startswith('/') and not getattr(message,'forward_origin',None):
+        await message.answer('Заверши ввод или нажми /cancel.'); return
+    if step=='confirm':
+        await message.answer('Подтверди запись кнопкой под предпросмотром или нажми /cancel.'); return
+    try:
+        if draft['kind']=='review':
+            if step==0:
+                d.update(forwarded_review(message)); prompt='Введи фактическую оценку клиента от 1 до 5. Если клиент не ставил оценку, запроси её у него или отмени импорт.'
+            else:
+                if value not in ('1','2','3','4','5'): raise ValueError('Введи одну цифру от 1 до 5.')
+                d['stars']=int(value); prompt=None
+        elif step==0:
+            if not re.fullmatch(r'[\w./-]{1,80}',value): raise ValueError('Введи номер без пробелов, до 80 символов.')
+            d['ref']=value; prompt='Дата выполнения заказа (ДД.ММ.ГГГГ).'
+        elif step==1:
+            archive_date(value); d['date']=value; prompt='Название товара и издание/срок. Без email и паролей.'
+        elif step==2:
+            if not 1<=len(value)<=300: raise ValueError('Название должно быть от 1 до 300 символов.')
+            d['product']=value; prompt='Фактическая сумма в рублях, целое число без пробелов.'
+        elif step==3:
+            if not re.fullmatch(r'[0-9]{1,8}',value) or not 0<int(value)<=10000000: raise ValueError('Укажи положительную сумму до 10 000 000 ₽.')
+            d['amount']=int(value); prompt='Telegram ID клиента (точный числовой ID), или 0, если неизвестен.'
+        else:
+            if not re.fullmatch(r'[0-9]{1,16}',value) or not 0<=int(value)<2**52: raise ValueError('Введи числовой ID или 0.')
+            d['uid']=int(value); prompt=None
+    except ValueError as exc:
+        await message.answer(html.escape(str(exc))); return
+    draft['expires']=time.monotonic()+ADMIN_TTL
+    if prompt:
+        draft['step']+=1; await message.answer(prompt)
+    else:
+        draft['step']='confirm'
+        await message.answer(admin_preview(draft),reply_markup=admin_buttons([('✅ Подтвердить',f'adm:confirm:{draft["token"]}'),('Отмена','adm:cancel')]))
+
+
 # ---------- Запуск ----------
 
 # ---------- HTTP-приём заказов из Mini App ----------
@@ -1021,7 +1344,7 @@ async def api_order(request: web.Request) -> web.Response:
         # Публичное чтение только одобренных отзывов, без персональных ID.
         # Используем уже работающий адрес /api/order: nginx/Caddy не надо менять.
         if isinstance(body, dict) and body.get('action') == 'published_reviews':
-            return web.json_response({'ok': True, 'reviews': published_reviews()}, headers={**headers, 'Cache-Control': 'no-store'})
+            return web.json_response({'ok': True, 'reviews': published_reviews(), 'stats': shop_stats()}, headers={**headers, 'Cache-Control': 'no-store'})
         init_data, payload = body.get("initData"), body.get("payload")
         history_request = body.get('action') == 'my_orders'
         if not isinstance(init_data, str) or (not history_request and not isinstance(payload, dict)):

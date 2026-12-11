@@ -510,6 +510,8 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 .order-record{gap:9px;overflow-wrap:anywhere}.order-record .ord-h{align-items:center;gap:8px;flex-wrap:wrap}.order-date{font-size:11px;color:var(--muted)}.order-status{padding:5px 8px;border-radius:8px;background:#252d40;color:#bdc9e4;font-size:11px;line-height:1.2;white-space:nowrap}.order-status.payment{background:#393020;color:#f2d18a}.order-status.working{background:#23314b;color:#aac4ff}.order-status.done{background:#203a32;color:#9be2ce}.order-status.cancelled{background:#3c2933;color:#e49ca9}.profile-stats .completed-count{color:var(--green)}
 
 
+/* LUMO — public aggregate statistics. */
+.shop-statistics{margin:15px 14px 0;display:grid;gap:10px}.shop-statistics h2{font-size:16px;font-weight:700}.shop-stat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.shop-stat-grid>div,.shop-stat-grid>button{border:1px solid var(--edge);border-radius:16px;min-width:0;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;gap:7px;padding:13px 8px;background:var(--card)}.shop-stat-grid svg{width:24px;height:24px}.shop-stat-grid b{font-size:26px;line-height:1;font-weight:750}.shop-stat-grid small{font-size:12px;color:var(--text);line-height:1.25}.shop-stat-grid .shop-stat-source{font-size:10px;color:var(--muted)}.shop-stat-grid .shop-stat-done{background:linear-gradient(140deg,#203a32,#141f29);border-color:#36574d;color:var(--green)}.shop-stat-grid .shop-stat-rating{background:linear-gradient(140deg,#30291e,#1c1c27);border-color:#554630;color:var(--yellow)}
 /* LUMO — marketing home only; catalog and detail artwork rules unchanged. */
 .marketing-home h1{font-size:clamp(21px,6.3vw,28px);margin-top:11px;letter-spacing:-.035em}
 .marketing-home .home-sub{margin:7px 0 13px;font-size:12px}
@@ -630,7 +632,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   const state = { view: 'home', tab: 'home', car: 0, tierId: null, periodId: null, ck: { ua: false, email: '', comment: '', save: true, how: false }, w: { amount: 200, ua: false, email: '', comment: '', how: false }, rv: { stars: 5, text: '', sent: false } };
   const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,20}$/;
   let catalog = null;
-  let legacyReviews = [], reviewSignature = '', reviewRequest = null;
+  let legacyReviews = [], reviewSignature = '', reviewRequest = null, shopStats = null;
   async function refreshReviews() {
     if (!catalog?.api) return;
     if (reviewRequest) return reviewRequest;
@@ -646,7 +648,9 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
           const key=JSON.stringify([r.name,r.date,r.text,r.rating]);
           if (!seen.has(key)) { seen.add(key); all.push(r); }
         }
-        const sig=JSON.stringify(all);
+        const st=data.stats;
+        shopStats=st && Number.isSafeInteger(st.completed) && st.completed>=0 && Number.isSafeInteger(st.archived) && st.archived>=0 && st.archived<=st.completed ? {completed:st.completed,archived:st.archived}:null;
+        const sig=JSON.stringify([all,shopStats]);
         if (sig===reviewSignature) return;
         catalog.reviews=all; reviewSignature=sig;
         if ((state.view==='home'||state.view==='reviews') && document.activeElement?.id!=='rvText') render();
@@ -1016,7 +1020,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     const recommended=['bf6','ufc6','mw4','nhl27','nba2k27','forza6','fifa27'].map(byId).filter(Boolean);
     const pop=(recommended.length?recommended:games.filter(g=>!['gta6','wolverine'].includes(g.id))).map(gameCard);
     const benefits=`<section class="marketing-benefits"><h2>Почему LUMO?</h2><div><span>${glassIcon('wallet')}<small>Цены<br>в рублях</small></span><span>${supportIcon}<small>Поддержка<br>менеджера</small></span><span>${glassIcon('games')}<small>Удобный<br>заказ</small></span></div></section>`;
-    app.innerHTML = `<section class="glass-home marketing-home">${topbar('',{home:true})}<h1>Твой мир PlayStation</h1><p class="home-sub">Игры, подписки и пополнение в одном месте</p></section>${slides.length?`<section class="glass-carousel marketing-carousel"><div class="car-track" id="carTrack">${slides.join('')}</div><div class="dots" id="carDots">${slides.map((_,i)=>'<button class="dot" aria-label="Баннер '+(i+1)+'"></button>').join('')}</div></section>`:''}<div class="marketing-sections">${sectionTiles()}</div>${pop.length?`<div class="sec-row"><h2 class="sec-h">Рекомендуем</h2><button class="rv-all" data-view="games">Все игры →</button></div><div class="games home-popular">${pop.join('')}</div>`:''}${benefits}${homeReviewsHtml()}${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Не нашли нужную игру?</b><small>Написать менеджеру</small></span><i>›</i></button>':''}`;
+    app.innerHTML = `<section class="glass-home marketing-home">${topbar('',{home:true})}<h1>Твой мир PlayStation</h1><p class="home-sub">Игры, подписки и пополнение в одном месте</p></section>${slides.length?`<section class="glass-carousel marketing-carousel"><div class="car-track" id="carTrack">${slides.join('')}</div><div class="dots" id="carDots">${slides.map((_,i)=>'<button class="dot" aria-label="Баннер '+(i+1)+'"></button>').join('')}</div></section>`:''}<div class="marketing-sections">${sectionTiles()}</div>${pop.length?`<div class="sec-row"><h2 class="sec-h">Рекомендуем</h2><button class="rv-all" data-view="games">Все игры →</button></div><div class="games home-popular">${pop.join('')}</div>`:''}${benefits}${shopStatsHtml()}${homeReviewsHtml()}${catalog.contact?'<button class="glass-support" data-contact>'+supportIcon+'<span><b>Не нашли нужную игру?</b><small>Написать менеджеру</small></span><i>›</i></button>':''}`;
     if(slides.length) startCarousel();
   }
 
@@ -1186,7 +1190,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     const list=state.view==='profile'?remoteOrders.orders.slice(0,5):remoteOrders.orders;
     return retry+(list.length?list.map(o=>{
       const status=Object.prototype.hasOwnProperty.call(orderLabels,o.status)?o.status:'new';
-      return `<div class="ord order-record"><div class="ord-h"><span>Заказ №${esc(o.order_id)}</span><span class="order-status ${status}">${orderLabels[status]}</span></div><small class="order-date">${esc(o.date)}${o.legacy?' · дата выполнения':' · МСК'}</small>${o.legacy?'<p class="tiny">Ранее выполненный заказ. Состав и сумма не сохранились.</p>':(o.items||[]).map(i=>`<div>${esc(i)}</div>`).join('')}${o.total==null?'':`<div class="ord-t">${esc(o.total)}</div>`}</div>`;
+      return `<div class="ord order-record"><div class="ord-h"><span>Заказ №${esc(o.order_id)}</span><span class="order-status ${status}">${orderLabels[status]}</span></div><small class="order-date">${esc(o.date)}${o.archive?' · дата выполнения (архив)':o.legacy?' · дата выполнения':' · МСК'}</small>${o.legacy?'<p class="tiny">Ранее выполненный заказ. Состав и сумма не сохранились.</p>':(o.items||[]).map(i=>`<div>${esc(i)}</div>`).join('')}${o.total==null?'':`<div class="ord-t">${esc(o.total)}</div>`}</div>`;
     }).join(''):'<p class="tiny">Заявок пока нет. После оформления они появятся здесь.</p>')+(state.view==='profile'&&remoteOrders.orders.length>5?'<button class="link" data-view="history">Все заказы →</button>':'');
   }
 
@@ -1389,10 +1393,17 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 
   const starsHtml = n => { n = Math.max(0, Math.min(5, Math.round(Number(n) || 0))); return n ? `<div class="st" aria-label="Оценка ${n} из 5">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</div>` : ''; };
 
+  function shopStatsHtml() {
+    if (!shopStats) return ''; // No invented or zero-filled server statistics.
+    const ratings=(catalog.reviews||[]).map(r=>Number(r.rating)).filter(r=>Number.isInteger(r)&&r>=1&&r<=5);
+    const average=ratings.length?(ratings.reduce((a,b)=>a+b,0)/ratings.length).toFixed(1).replace('.',','):'—';
+    return `<section class="shop-statistics" aria-label="Статистика LUMO"><h2>LUMO в цифрах</h2><div class="shop-stat-grid"><div class="shop-stat-done"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg><b>${shopStats.completed.toLocaleString('ru-RU')}</b><small>Выполнено заказов</small>${shopStats.archived?`<small class="shop-stat-source">Из архива магазина: ${shopStats.archived}</small>`:''}</div><button class="shop-stat-rating" data-view="reviews">${starIcon}<b>${average}</b><small>${ratings.length?'Оценка покупателей':'Пока нет оценок'}</small>${ratings.length?`<small class="shop-stat-source">${ratings.length} ${plural(ratings.length,'оценка','оценки','оценок')}</small>`:''}</button></div></section>`;
+  }
+
   function homeReviewsHtml() {
     const list = (catalog.reviews || []).slice(-6).reverse();
     const cards = list.length
-      ? list.map(r => `<div class="rvc">${starsHtml(r.rating)}${r.name ? `<b>${esc(r.name)}</b>` : ''}${r.text ? `<p>${esc(r.text)}</p>` : ''}${r.date ? `<small>${esc(r.date)}</small>` : ''}</div>`).join('')
+      ? list.map(r => `<div class="rvc">${starsHtml(r.rating)}${r.name ? `<b>${esc(r.name)}</b>` : ''}${r.text ? `<p>${esc(r.text)}</p>` : ''}${r.date ? `<small>${esc(r.date)}</small>` : ''}${r.source==='archive'?'<small>Из переписки · добавлено магазином</small>':''}</div>`).join('')
       : '<div class="rvc" style="flex-basis:100%"><b>Отзывов пока нет</b><p>Станьте первым: оставьте отзыв о покупке.</p></div>';
     return `<div class="sec-row"><h2 class="sec-h">Отзывы</h2><button class="rv-all" data-view="reviews">Все · Оставить →</button></div><div class="rvh">${cards}</div>`;
   }
@@ -1400,7 +1411,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
   function renderReviews() {
     const ratings=(catalog.reviews||[]).map(r=>Number(r.rating)).filter(r=>r>=1&&r<=5);const avg=ratings.length?(ratings.reduce((a,b)=>a+b,0)/ratings.length).toFixed(1).replace('.',','):'—';
     app.innerHTML = `<section class="hero hero-mini">${topbar('Отзывы')}<h1>Отзывы клиентов</h1></section>
-      <main class="page"><div class="review-summary"><small>Оценки покупателей</small><b>${avg} <span>★★★★★</span></b><small>${ratings.length} оценок</small>${[5,4,3,2,1].map(n=>`<div class="rating-line"><span>${n} ★</span><i><em style="width:${ratings.length?100*ratings.filter(r=>r===n).length/ratings.length:0}%"></em></i><span>${ratings.filter(r=>r===n).length}</span></div>`).join('')}</div>${reviewsHtml()}${reviewFormHtml()}${canSend() ? '' : '<p class="tiny">Чтобы оставить отзыв, откройте магазин кнопкой «🛍 Открыть магазин» под полем ввода в чате с ботом.</p>'}</main>`;
+      <main class="page"><div class="review-summary"><small>Оценки покупателей</small><b>${avg} <span>${ratings.length?'★'.repeat(Math.round(Number(avg.replace(',','.'))))+'☆'.repeat(5-Math.round(Number(avg.replace(',','.')))): ''}</span></b><small>${ratings.length} оценок</small>${[5,4,3,2,1].map(n=>`<div class="rating-line"><span>${n} ★</span><i><em style="width:${ratings.length?100*ratings.filter(r=>r===n).length/ratings.length:0}%"></em></i><span>${ratings.filter(r=>r===n).length}</span></div>`).join('')}</div>${reviewsHtml()}${reviewFormHtml()}${canSend() ? '' : '<p class="tiny">Чтобы оставить отзыв, откройте магазин кнопкой «🛍 Открыть магазин» под полем ввода в чате с ботом.</p>'}</main>`;
   }
 
   function reviewsHtml() {
@@ -1409,6 +1420,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
         ${starsHtml(r.rating)}
         ${r.name ? `<b>${esc(r.name)}${r.date ? ` <small>· ${esc(r.date)}</small>` : ''}</b>` : ''}
         ${r.text ? `<p>${esc(r.text)}</p>` : ''}
+        ${r.source==='archive'?'<small>Из переписки · добавлено магазином</small>':''}
         ${r.image ? `<img src="${esc(r.image)}" alt="Отзыв" loading="lazy">` : ''}
       </div>`).join('') : '<div class="rev"><p>Отзывов пока нет.</p></div>';
     return `<div class="sec">Отзывы</div>${body}`;
@@ -1613,7 +1625,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
     try {
       catalog = await loadCatalog();
       legacyReviews = Array.isArray(catalog.reviews) ? catalog.reviews.slice() : [];
-      reviewSignature=JSON.stringify(legacyReviews);
+      reviewSignature=JSON.stringify([legacyReviews,null]);
       cart = store.get('ps_cart', []).filter(i => i && priceOf(i) != null)
         .map(i => ({ t: i.t, p: i.p, q: Math.min(MAX_QTY, Math.max(1, i.q | 0)) })).slice(0, MAX_LINES);
       favs = store.get('ps_fav', []).filter(id => itemOf(id));
@@ -1624,6 +1636,7 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
       refreshReviews();
       document.addEventListener('visibilitychange',()=>{if(!document.hidden) { refreshReviews(); refreshOrders(); }});
       setInterval(()=>{if(!document.hidden && isHistoryView()) refreshOrders();},20000);
+      setInterval(()=>{if(!document.hidden && state.view==='home') refreshReviews();},30000);
     } catch (e) {
       app.innerHTML = '<div class="err">Не удалось загрузить каталог.<br>Попробуйте открыть магазин ещё раз.</div>';
     }
