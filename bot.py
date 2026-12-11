@@ -1122,6 +1122,19 @@ def forwarded_review(message):
             'date': date, 'source': source, 'stamp': stamp}
 
 
+def manual_review(name, text):
+    # Ручной перенос, не подтверждённый Telegram. Не привязываем к чужому ID.
+    name = name.strip()
+    text = text.strip()
+    if not 1 <= len(name) <= 100 or not 1 <= len(text) <= 500:
+        raise ValueError('Имя — от 1 до 100 символов, текст — от 1 до 500 символов.')
+    stamp = int(time.time())
+    date = datetime.fromtimestamp(stamp, ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y')
+    source = hashlib.sha256(json.dumps(['manual', name.casefold(), text], ensure_ascii=False).encode()).hexdigest()
+    return {'uid': 0, 'name': name, 'text': text, 'date': date,
+            'source': source, 'stamp': stamp, 'manual': True}
+
+
 def admin_import_review(data):
     if not 1 <= data['stars'] <= 5:
         raise ValueError('Оценка должна быть от 1 до 5.')
@@ -1156,7 +1169,9 @@ def admin_preview(draft):
     if draft['kind'] == 'review':
         return ('<b>Предпросмотр отзыва</b>\n' + html.escape(d['name']) + ' · ' + d['date'] + '\n'
                 + '★'*d['stars'] + '☆'*(5-d['stars']) + '\n' + html.escape(d['text'])
-                + '\n\nИсточник: переписка, добавлено магазином. Подтверди только если оценка действительно дана клиентом и он разрешил публикацию.')
+                + ('\n\nИсточник: ручной перенос магазином. Дата — дата внесения, не покупки.'
+                   if d.get('manual') else '\n\nИсточник: переписка, добавлено магазином.')
+                + ' Подтверди только если текст и оценка действительно получены от клиента и он разрешил публикацию.')
     return (f'<b>Архивный выполненный заказ</b>\nИсточник: {html.escape(d["ref"])}\n'
             f'Дата: {d["date"]}\nТовар: {html.escape(d["product"])}\nСумма: {d["amount"]} ₽\n'
             f'Клиент: {d["uid"] or "не указан — только общая статистика"}\n\n'
@@ -1220,6 +1235,15 @@ async def cb_admin(callback: CallbackQuery):
     elif action == 'close':
         await msg.answer('Панель закрыта. /admin — открыть снова.')
     elif action == 'review':
+        await msg.answer('<b>Добавление отзыва клиента</b>\nВыбери способ переноса настоящего отзыва.', reply_markup=admin_buttons([
+            ('✍️ Ввести вручную', 'adm:reviewmanual'),
+            ('↪️ Переслать сообщение', 'adm:reviewforward'),
+            ('⬅️ Назад', 'adm:menu')]))
+    elif action == 'reviewmanual':
+        draft = admin_new_draft('review')
+        draft['step'] = 'manual_name'
+        await msg.answer('Введи имя клиента, под которым он согласился опубликовать отзыв (до 100 символов). Можно использовать согласованный псевдоним.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
+    elif action == 'reviewforward':
         admin_new_draft('review')
         await msg.answer('Перешли оригинальное текстовое сообщение с отзывом клиента. Публикуй только с его согласия; не пересылай личные данные и пароли.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
     elif action == 'order':
@@ -1300,8 +1324,19 @@ async def admin_input(message: Message):
         await message.answer('Подтверди запись кнопкой под предпросмотром или нажми /cancel.'); return
     try:
         if draft['kind']=='review':
-            if step==0:
-                d.update(forwarded_review(message))
+            if step == 'manual_name':
+                if not 1 <= len(value) <= 100 or '\n' in value or '\r' in value:
+                    raise ValueError('Введи имя одной строкой (до 100 символов).')
+                d['name'] = value
+                draft['step'] = 'manual_text'
+                draft['expires'] = time.monotonic() + ADMIN_TTL
+                await message.answer('Вставь оригинальный текст отзыва клиента (до 500 символов), без паролей и личных данных.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
+                return
+            if step in (0, 'manual_text'):
+                if step == 'manual_text':
+                    d.update(manual_review(d['name'], value))
+                else:
+                    d.update(forwarded_review(message))
                 draft['step']='rating'
                 draft['expires']=time.monotonic()+ADMIN_TTL
                 await message.answer('Выбери оценку, которую действительно поставил клиент. Если оценки не было, уточни её у клиента.', reply_markup=review_rating_markup(draft))
