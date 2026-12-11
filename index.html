@@ -494,6 +494,22 @@ body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 .edition-info{flex:1;min-width:0;display:grid;gap:5px}.edition-info b{font-size:14px;font-weight:700;overflow-wrap:anywhere}.edition-info small{font-size:12px;color:var(--muted)}.edition-option strong{font-size:15px;white-space:nowrap}.edition-option.selected strong{color:var(--yellow)}.edition-option:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
 .edition-availability{color:var(--yellow);font-size:13px;margin:10px 0 14px}.glass-game .small-buy{white-space:normal}.cover-fallback{overflow:hidden;display:grid;place-items:center}.cover-fallback svg{width:100%;height:100%}
 @media(max-width:350px){.edition-option{gap:8px;padding:12px 9px}.edition-option strong{font-size:13px}.edition-info b{font-size:13px}.edition-radio{flex-basis:22px;height:22px}}
+
+/* LUMO: full-bleed covers, original image proportions, no artificial empty space. */
+.games:not(.home-popular){align-items:start}
+.glass-game{display:flex;flex-direction:column}
+.game-poster,.home-popular .game-poster{display:block;width:100%;height:auto;aspect-ratio:auto;padding:0;background:var(--card);flex-shrink:0}
+.game-poster .poster-img,.home-popular .game-poster .poster-img{display:block;width:100%;height:auto;aspect-ratio:auto;object-fit:contain;object-position:center;padding:0;margin:0}
+.game-poster .cover-fallback{aspect-ratio:1}
+.home-popular .game-poster:has(.deluxe-art){aspect-ratio:1}
+.home-popular .glass-game{flex:0 0 calc((100% - 10px)/2)}
+.game-copy{flex:1}
+.game-copy .small-buy{margin-top:auto}
+.detail-cover{height:auto;aspect-ratio:auto;background:var(--card)}
+.detail-cover .detail-image{display:block;width:100%;height:auto;object-fit:contain;object-position:center;padding:0;margin:0}
+.detail-cover .cover-fallback{aspect-ratio:1}
+.gal img{aspect-ratio:auto;object-fit:contain;align-self:start}
+
 </style> 
 
 <style id="lumo-intro-css">
