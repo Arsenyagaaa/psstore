@@ -986,8 +986,8 @@ def admin_buttons(rows):
 
 def admin_menu():
     return admin_buttons([
-        ('💬 Перенести отзыв из переписки', 'adm:review'),
-        ('📦 Внести архивный заказ', 'adm:order'),
+        ('💬 Добавить отзыв клиента', 'adm:review'),
+        ('📦 Добавить выполненный заказ', 'adm:order'),
         ('⭐ Управление отзывами', 'adm:reviews:0'),
         ('📋 Управление заказами', 'adm:orders:0'),
         ('📊 Статистика', 'adm:stats'),
@@ -1020,6 +1020,42 @@ def archive_date(text):
     if dt.date() > datetime.now(ZoneInfo('Europe/Moscow')).date() or dt.year < 2010:
         raise ValueError('Укажи фактическую прошедшую дату заказа.')
     return int(dt.timestamp())
+
+
+def parse_archive_order(value):
+    # One message; the optional last field is the exact customer's Telegram ID.
+    fields = [x.strip() for x in value.split('|')]
+    if len(fields) not in (4, 5):
+        raise ValueError('Нужны 4 поля через |: номер | дата | товар | сумма. ID клиента — необязательно, пятым полем.')
+    ref, date, product, amount = fields[:4]
+    uid = fields[4] if len(fields) == 5 else '0'
+    if not re.fullmatch(r'[\w./-]{1,80}', ref):
+        raise ValueError('Номер чека или исходной заявки — до 80 символов, без пробелов.')
+    if ref.isascii() and ref.isdigit() and not 0 < int(ref) < 10**12:
+        raise ValueError('Некорректный номер заказа.')
+    archive_date(date)
+    if not 1 <= len(product) <= 300:
+        raise ValueError('Название товара — от 1 до 300 символов.')
+    amount = re.sub(r'[ \u00a0\u202f]', '', amount).removesuffix('₽')
+    if not re.fullmatch(r'[0-9]{1,8}', amount) or not 0 < int(amount) <= 10000000:
+        raise ValueError('Укажи фактическую сумму в рублях, целым числом до 10 000 000.')
+    if not re.fullmatch(r'[0-9]{1,16}', uid) or not 0 <= int(uid) < 2**52:
+        raise ValueError('ID клиента — точное число или 0, если неизвестен.')
+    return {'ref': ref, 'date': date, 'product': product, 'amount': int(amount), 'uid': int(uid)}
+
+
+def review_rating_markup(draft):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f'{n}★', callback_data=f'adm:rating:{draft["token"]}:{n}') for n in range(1, 6)],
+        [InlineKeyboardButton(text='Отмена', callback_data='adm:cancel')],
+    ])
+
+
+async def admin_show_preview(message, draft):
+    draft['step'] = 'confirm'
+    draft['expires'] = time.monotonic() + ADMIN_TTL
+    await message.answer(admin_preview(draft), reply_markup=admin_buttons([
+        ('✅ Подтвердить', f'adm:confirm:{draft["token"]}'), ('Отмена','adm:cancel')]))
 
 
 def admin_import_order(data):
@@ -1143,6 +1179,18 @@ async def cb_admin(callback: CallbackQuery):
     parts = (callback.data or '').split(':')
     action = parts[1] if len(parts)>1 else ''
     msg = callback.message
+    if action == 'rating':
+        draft = admin_draft()
+        if (len(parts) != 4 or not draft or draft['kind'] != 'review'
+                or draft['step'] != 'rating' or parts[2] != draft['token']
+                or parts[3] not in ('1','2','3','4','5')):
+            await callback.answer('Кнопка устарела. Открой /admin.', show_alert=True)
+            return
+        draft['data']['stars'] = int(parts[3])
+        draft['step'] = 'confirm'
+        await callback.answer()
+        await admin_show_preview(msg, draft)
+        return
     if action == 'confirm':
         draft = admin_draft()
         if len(parts)!=3 or not draft or draft['step']!='confirm' or parts[2]!=draft['token']:
@@ -1176,7 +1224,10 @@ async def cb_admin(callback: CallbackQuery):
         await msg.answer('Перешли оригинальное текстовое сообщение с отзывом клиента. Публикуй только с его согласия; не пересылай личные данные и пароли.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
     elif action == 'order':
         admin_new_draft('order')
-        await msg.answer('Введи исходный номер старого заказа. Для покупки вне бота — уникальный номер чека/архивной записи, например чек-ABC. Если заказ уже есть в базе, не добавляй его повторно.', reply_markup=admin_buttons([('Отмена','adm:cancel')]))
+        await msg.answer('Отправь данные одного реально выполненного заказа одним сообщением:\n\n'
+                         '<code>номер | ДД.ММ.ГГГГ | товар | сумма</code>\n\n'
+                         'Укажи исходный номер заявки или уникальный номер чека. Если знаешь точный Telegram ID клиента, добавь его пятым полем через |. Иначе заказ попадёт только в общую статистику. Не добавляй уже учтённые заказы.',
+                         reply_markup=admin_buttons([('Отмена','adm:cancel')]))
     elif action == 'stats':
         s = shop_stats()
         await msg.answer(f'<b>Статистика базы LUMO</b>\nВыполнено: {s["completed"]}\nИз них внесено из архива: {s["archived"]}\nОпубликовано отзывов в базе: {s["review_count"]}\nСредняя оценка в базе: {s["rating"] if s["rating"] is not None else "—"}\nОтзывы из catalog.json учитываются на витрине отдельно при объединении.', reply_markup=admin_buttons(back))
@@ -1250,32 +1301,19 @@ async def admin_input(message: Message):
     try:
         if draft['kind']=='review':
             if step==0:
-                d.update(forwarded_review(message)); prompt='Введи фактическую оценку клиента от 1 до 5. Если клиент не ставил оценку, запроси её у него или отмени импорт.'
-            else:
-                if value not in ('1','2','3','4','5'): raise ValueError('Введи одну цифру от 1 до 5.')
-                d['stars']=int(value); prompt=None
-        elif step==0:
-            if not re.fullmatch(r'[\w./-]{1,80}',value): raise ValueError('Введи номер без пробелов, до 80 символов.')
-            d['ref']=value; prompt='Дата выполнения заказа (ДД.ММ.ГГГГ).'
-        elif step==1:
-            archive_date(value); d['date']=value; prompt='Название товара и издание/срок. Без email и паролей.'
-        elif step==2:
-            if not 1<=len(value)<=300: raise ValueError('Название должно быть от 1 до 300 символов.')
-            d['product']=value; prompt='Фактическая сумма в рублях, целое число без пробелов.'
-        elif step==3:
-            if not re.fullmatch(r'[0-9]{1,8}',value) or not 0<int(value)<=10000000: raise ValueError('Укажи положительную сумму до 10 000 000 ₽.')
-            d['amount']=int(value); prompt='Telegram ID клиента (точный числовой ID), или 0, если неизвестен.'
+                d.update(forwarded_review(message))
+                draft['step']='rating'
+                draft['expires']=time.monotonic()+ADMIN_TTL
+                await message.answer('Выбери оценку, которую действительно поставил клиент. Если оценки не было, уточни её у клиента.', reply_markup=review_rating_markup(draft))
+                return
+            if step!='rating' or value not in ('1','2','3','4','5'):
+                raise ValueError('Выбери оценку кнопкой или отправь одну цифру от 1 до 5.')
+            d['stars']=int(value)
         else:
-            if not re.fullmatch(r'[0-9]{1,16}',value) or not 0<=int(value)<2**52: raise ValueError('Введи числовой ID или 0.')
-            d['uid']=int(value); prompt=None
+            d.update(parse_archive_order(value))
     except ValueError as exc:
         await message.answer(html.escape(str(exc))); return
-    draft['expires']=time.monotonic()+ADMIN_TTL
-    if prompt:
-        draft['step']+=1; await message.answer(prompt)
-    else:
-        draft['step']='confirm'
-        await message.answer(admin_preview(draft),reply_markup=admin_buttons([('✅ Подтвердить',f'adm:confirm:{draft["token"]}'),('Отмена','adm:cancel')]))
+    await admin_show_preview(message, draft)
 
 
 # ---------- Запуск ----------
